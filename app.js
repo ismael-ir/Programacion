@@ -363,7 +363,7 @@
     let html = `<div class="kw-box glass">
       <p>Sigue equipos, jugadores, competiciones o programas y te decimos cuándo y dónde lo echan.</p>
       <div class="seg types" style="margin-bottom:10px">${typeSeg}</div>
-      <form class="kw-add" id="kwForm"><input id="kwIn" placeholder="${esc({ equipo: 'Ej: Real Madrid, Lakers…', jugador: 'Ej: Alcaraz, Lamine Yamal…', competicion: 'Ej: Champions, NBA, Fórmula 1…', programa: 'Ej: El Hormiguero, La Resistencia…' }[favAddType])}" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
+      <form class="kw-add" id="kwForm"><span class="field"><input id="kwIn" placeholder="${esc({ equipo: 'Ej: Real Madrid, Lakers…', jugador: 'Ej: Alcaraz, Lamine Yamal…', competicion: 'Ej: Champions, NBA, Fórmula 1…', programa: 'Ej: El Hormiguero, La Resistencia…' }[favAddType])}" autocomplete="off" enterkeyhint="done"><button type="button" class="x-clear" data-xclear="1" aria-label="Borrar" hidden><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-3.3 5.3-1.4 1.4 3.3 3.3-3.3 3.3 1.4 1.4 3.3-3.3 3.3 3.3 1.4-1.4-3.3-3.3 3.3-3.3-1.4-1.4-3.3 3.3-3.3-3.3Z"/></svg></button></span><button class="btn">Añadir</button></form>
     </div>`;
 
     // Canales favoritos
@@ -426,7 +426,7 @@
   function openChannelPicker() {
     const row = ch => `<div class="ch-toggle" data-pick="${esc(ch.n.toLowerCase())}">${logo(ch)}<span class="lbl">${esc(ch.n)}${ch.pl === 'DAZN' ? ' <span class="tag dazn">DAZN</span>' : ''}</span>${starBtn(ch)}</div>`;
     openSheet(`<div class="sh-head"><div class="body"><h2>Canales favoritos</h2><div class="sub">Toca la ⭐ de los que quieras</div></div></div>
-      <label class="search" style="margin-top:0"><input id="pickQ" type="search" placeholder="Buscar canal…" autocomplete="off"></label>
+      <label class="search" style="margin-top:0"><input id="pickQ" type="search" placeholder="Buscar canal…" autocomplete="off"><button type="button" class="x-clear" data-xclear="1" aria-label="Borrar" hidden><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-3.3 5.3-1.4 1.4 3.3 3.3-3.3 3.3 1.4 1.4 3.3-3.3 3.3 3.3 1.4-1.4-3.3-3.3 3.3-3.3-1.4-1.4-3.3 3.3-3.3-3.3Z"/></svg></button></label>
       <div class="group" style="padding:0 10px">${visibleChannels().map(row).join('')}</div>`);
     $('#pickQ').addEventListener('input', e => {
       const q = norm(e.target.value);
@@ -933,6 +933,22 @@
       sheet.style.transform = ''; y0 = null;
     });
   })();
+
+  // ---------- Cruz para borrar en los campos de texto ----------
+  document.addEventListener('input', e => {
+    const x = e.target.parentNode && e.target.parentNode.querySelector(':scope > .x-clear');
+    if (x) x.hidden = !e.target.value;
+  });
+  // Evita que el teclado se cierre al tocar la cruz
+  document.addEventListener('pointerdown', e => { if (e.target.closest('.x-clear, .q-clear')) e.preventDefault(); });
+  document.addEventListener('click', e => {
+    const x = e.target.closest('.x-clear');
+    if (!x) return;
+    const inp = x.parentNode.querySelector('input');
+    inp.value = ''; x.hidden = true;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.focus();
+  });
 
   // ---------- Teclado (iPhone): que el campo donde escribes siempre se vea ----------
   (() => {

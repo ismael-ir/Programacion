@@ -430,3 +430,11 @@ details.more[open] summary { display: none; }
 .kw.pick.on button { background: rgba(0,0,0,.2); color: inherit; }
 .chip.live-chip { background: rgba(255,69,58,.18); color: var(--live); border-color: rgba(255,69,58,.45); }
 .tag.rep { display: inline-block; margin-bottom: 3px; background: rgba(127,127,127,.22); color: var(--muted); }
+
+/* Cruz para borrar en los campos de texto */
+.field { flex: 1; min-width: 0; position: relative; display: flex; }
+.field input { flex: 1; width: 100%; padding-right: 36px !important; }
+.x-clear { flex: none; border: 0; background: transparent; padding: 0; width: 28px; height: 28px; display: grid; place-items: center; color: var(--muted); }
+.field .x-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
+.x-clear[hidden] { display: none; }
+.x-clear svg { width: 20px; height: 20px; opacity: .8; }
