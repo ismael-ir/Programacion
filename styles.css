@@ -443,3 +443,11 @@ details.more[open] summary { display: none; }
 .mini.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), inset 0 1px 0 var(--hl); }
 .mini.picked .ch-name { color: var(--accent); }
 #favRes { scroll-margin-top: calc(var(--safe-t) + 170px * var(--fs)); }
+
+/* Lista única de favoritos */
+.fav-ent { cursor: pointer; }
+.fav-ent .check { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--faint); display: grid; place-items: center; font-size: 13px; font-weight: 800; color: var(--on-accent); }
+.fav-ent.on .check { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; }
+.fav-ent.on { background: rgba(127,127,127,.1); }
+.fav-ent .logo.sm, .fav-ent .ic { width: 36px; height: 36px; }
+.fav-ent .del { flex: none; border: 0; background: rgba(127,127,127,.22); width: 26px; height: 26px; border-radius: 50%; padding: 0; font-size: 16px; line-height: 24px; color: var(--muted); }
