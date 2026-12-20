@@ -438,3 +438,8 @@ details.more[open] summary { display: none; }
 .field .x-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
 .x-clear[hidden] { display: none; }
 .x-clear svg { width: 20px; height: 20px; opacity: .8; }
+
+/* Favorito seleccionado */
+.mini.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), inset 0 1px 0 var(--hl); }
+.mini.picked .ch-name { color: var(--accent); }
+#favRes { scroll-margin-top: calc(var(--safe-t) + 170px * var(--fs)); }

@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión con la última guía descargada.
-const VERSION = 'gtv-v6';
+const VERSION = 'gtv-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -42,16 +42,13 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // App: caché y actualización en segundo plano
+  // App: red primero (las actualizaciones se ven al momento); caché si no hay conexión
   if (url.origin === location.origin) {
     e.respondWith(
-      caches.match(req, { ignoreSearch: true }).then(hit => {
-        const net = fetch(req).then(res => {
-          if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
-          return res;
-        }).catch(() => hit);
-        return hit || net;
-      })
+      fetch(req, { cache: 'no-cache' }).then(res => {
+        if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
+        return res;
+      }).catch(() => caches.match(req, { ignoreSearch: true }))
     );
   }
 });

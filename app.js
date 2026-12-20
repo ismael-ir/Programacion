@@ -279,14 +279,18 @@
 
   // Devuelve el favorito que coincide con el programa (o null)
   const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Nombre de equipo sin siglas de club, para que «Real Madrid» no incluya «Real Madrid Castilla»
+  const CLUB = new Set(['fc', 'cf', 'cd', 'rcd', 'ud', 'sd', 'ca', 'rc', 'club', 'sad', 'ac', 'afc', 'sc', 'bc', 'ssc', 'as']);
+  const teamKey = t => norm(t).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w && !CLUB.has(w)).join(' ');
   function prepFav(x) {
     const k = norm(x.v);
-    return { ...x, k, re: new RegExp('(^|[^a-z0-9ñ])' + reEsc(k) + '($|[^a-z0-9ñ])') };
+    return { ...x, k, tk: teamKey(x.v), re: new RegExp('(^|[^a-z0-9ñ])' + reEsc(k) + '($|[^a-z0-9ñ])') };
   }
   function matchFav(v, list) {
     const raw = norm(v.raw), teams = v.teams.map(norm), comp = norm(v.comp);
     return list.find(x => {
-      if (x.t === 'equipo' || x.t === 'jugador') return teams.length ? teams.some(t => x.re.test(t)) : x.re.test(raw);
+      if (x.t === 'equipo') return teams.length ? teams.some(t => teamKey(t) === x.tk) : x.re.test(raw);
+      if (x.t === 'jugador') return teams.length ? teams.some(t => x.re.test(t)) : x.re.test(raw);
       if (x.t === 'competicion') return x.re.test(comp) || x.re.test(raw);
       return raw.includes(x.k);
     }) || null;
@@ -366,50 +370,64 @@
       <form class="kw-add" id="kwForm"><span class="field"><input id="kwIn" placeholder="${esc({ equipo: 'Ej: Real Madrid, Lakers…', jugador: 'Ej: Alcaraz, Lamine Yamal…', competicion: 'Ej: Champions, NBA, Fórmula 1…', programa: 'Ej: El Hormiguero, La Resistencia…' }[favAddType])}" autocomplete="off" enterkeyhint="done"><button type="button" class="x-clear" data-xclear="1" aria-label="Borrar" hidden><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-3.3 5.3-1.4 1.4 3.3 3.3-3.3 3.3 1.4 1.4 3.3-3.3 3.3 3.3 1.4-1.4-3.3-3.3 3.3-3.3-1.4-1.4-3.3 3.3-3.3-3.3Z"/></svg></button></span><button class="btn">Añadir</button></form>
     </div>`;
 
-    // Canales favoritos
+    // Selección: un solo favorito (canal, equipo, jugador, competición o programa)
     const favChs = state.index.channels.filter(c => favs.ch.has(c.id));
+    let selKey = settings.favSel[0] || '';
+    const selCh = selKey.startsWith('ch:') ? favChs.find(c => c.id === selKey.slice(3)) : null;
+    const selIt = selKey.startsWith('it:') ? favs.items.find(x => norm(x.v) === selKey.slice(3)) : null;
+    if (!selCh && !selIt) selKey = '';
+
+    // Canales favoritos
     const progs = await loadDay(today);
-    html += `<div class="section-h">Canales favoritos</div><div class="fav-row">`;
+    html += `<div class="section-h">Canales favoritos <span class="hint">· toca uno para ver su programación</span></div><div class="fav-row">`;
     for (const ch of favChs) {
       const list = progs[ch.i];
       const i = findAt(list, t);
       const v = i >= 0 ? view(list[i]) : null;
-      html += `<button class="mini" data-ch="${ch.i}">${logo(ch)}<div class="ch-name">${esc(ch.n)}</div><div class="p-title">${v ? esc(v.title) : '—'}</div>${v ? `<div class="p-sub">hasta ${hm(v.stop)}</div>` : ''}</button>`;
+      const on = selKey === 'ch:' + ch.id;
+      html += `<button class="mini ${on ? 'picked' : ''}" data-fsel="ch:${esc(ch.id)}">${logo(ch)}<div class="ch-name">${on ? '✓ ' : ''}${esc(ch.n)}</div><div class="p-title">${v ? esc(v.title) : '—'}</div>${v ? `<div class="p-sub">hasta ${hm(v.stop)}</div>` : ''}</button>`;
     }
     html += `<button class="mini add" data-act="pickChannels"><span class="plus">＋</span><div class="p-title">Añadir canal</div></button></div>`;
 
-    // Lo que sigues: toca para filtrar, × para quitar
-    const sel = new Set(settings.favSel.filter(k => favs.items.some(x => norm(x.v) === k)));
+    // Lo que sigues: toca uno para ver solo lo suyo, × para quitar
     if (favs.items.length) {
-      html += `<div class="section-h">Lo que sigues <span class="hint">· toca para filtrar</span></div><div class="group fav-groups">`;
+      html += `<div class="section-h">Lo que sigues <span class="hint">· toca uno para ver su programación</span></div><div class="group fav-groups">`;
       for (const [k, o] of Object.entries(FTYPES)) {
         const list = favs.items.map((x, i) => ({ ...x, i })).filter(x => x.t === k);
         if (!list.length) continue;
         html += `<div class="block"><span class="lbl">${o.ic} ${o.n}</span><div class="kws">${list.map(x => {
-          const on = sel.has(norm(x.v));
-          return `<span class="kw pick ${on ? 'on' : ''}" data-fsel="${esc(norm(x.v))}">${on ? '✓ ' : ''}${esc(x.v)}<button data-delfav="${x.i}" aria-label="Quitar">×</button></span>`; }).join('')}</div></div>`;
+          const on = selKey === 'it:' + norm(x.v);
+          return `<span class="kw pick ${on ? 'on' : ''}" data-fsel="it:${esc(norm(x.v))}">${on ? '✓ ' : ''}${esc(x.v)}<button data-delfav="${x.i}" aria-label="Quitar">×</button></span>`; }).join('')}</div></div>`;
       }
       html += `</div>`;
     }
 
-    if (!favs.items.length) {
+    if (!favs.items.length && !selCh) {
       main.innerHTML = html + (favChs.length ? '' : empty('Aún no tienes favoritos', 'Busca arriba un equipo, jugador, competición o canal y añádelo, o escríbelo aquí.'));
       bindKwForm();
       return;
     }
+    const title = selCh ? `Programación de ${esc(selCh.n)}` : selIt ? `${FTYPES[selIt.t].ic} ${esc(selIt.v)}` : 'Próximas emisiones de lo que sigues';
     const bar = `<div class="chips" style="margin:0 0 6px">
-      <button class="chip ${settings.favLive ? 'on live-chip' : ''}" data-favlive="1">🔴 Solo en directo</button>
-      ${sel.size ? `<button class="chip" data-fselclear="1">✕ Quitar filtro (${sel.size})</button>` : ''}</div>`;
-    const head = `<div class="section-h">${sel.size ? 'Emisiones de lo seleccionado' : 'Próximas emisiones'}</div>` + bar;
+      ${selCh ? '' : `<button class="chip ${settings.favLive ? 'on live-chip' : ''}" data-favlive="1">🔴 Solo en directo</button>`}
+      ${selKey ? `<button class="chip" data-fselclear="1">✕ Ver todo</button>` : ''}</div>`;
+    const head = `<div class="section-h" id="favRes">${title}</div>` + bar;
     main.innerHTML = html + head + loader();
     bindKwForm();
-    const list = favs.items.filter(x => !sel.size || sel.has(norm(x.v))).map(prepFav);
-    const groups = await upcoming((v, ch) => (!settings.favLive || v.live) && matchFav(v, list), 200);
+    let groups;
+    if (selCh) {
+      groups = await upcoming((v, ch) => ch.id === selCh.id, 300);
+    } else {
+      const list = (selIt ? [selIt] : favs.items).map(prepFav);
+      groups = await upcoming((v, ch) => (!settings.favLive || v.live) && matchFav(v, list), 200);
+    }
     if (state.tab !== 'favs' || state.q) return;
-    main.innerHTML = html + head + (groups.length ? byDay(groups) : empty(settings.favLive ? 'Ningún directo próximo' : 'Nada programado',
-      settings.favLive ? 'Quita «Solo en directo» para ver también repeticiones y resúmenes.' : 'No hay emisiones en los próximos días.'));
+    main.innerHTML = html + head + (groups.length ? byDay(groups) : empty(settings.favLive && !selCh ? 'Ningún directo próximo' : 'Nada programado',
+      settings.favLive && !selCh ? 'Quita «Solo en directo» para ver también repeticiones y resúmenes.' : 'No hay emisiones en los próximos días.'));
     bindKwForm();
+    if (favJump) { favJump = false; $('#favRes')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
   }
+  let favJump = false;
 
   function bindKwForm() {
     const f = $('#kwForm');
@@ -805,9 +823,9 @@
         return;
       }
       if (d.fsel) {
-        const set = new Set(settings.favSel);
-        set.has(d.fsel) ? set.delete(d.fsel) : set.add(d.fsel);
-        settings.favSel = [...set]; saveSettings(); renderFavs(); return;
+        settings.favSel = settings.favSel[0] === d.fsel ? [] : [d.fsel];
+        favJump = settings.favSel.length > 0;
+        saveSettings(); renderFavs(); return;
       }
       if (d.fselclear) { settings.favSel = []; saveSettings(); renderFavs(); return; }
       if (d.favlive) { settings.favLive = !settings.favLive; saveSettings(); renderFavs(); return; }
