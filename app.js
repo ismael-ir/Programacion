@@ -6,11 +6,57 @@
   const main = $('#main');
   const STAR = '<svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"/></svg>';
   const CATS = ['Todos', 'Deportes', 'DAZN', 'Cine', 'Series', 'Docs', 'Infantil', 'Música', 'Noticias', 'TDT'];
-  const TITLES = { guia: 'Guía', directo: 'Directos', favs: 'Favoritos' };
+  const TITLES = { guia: 'Guía', directo: 'Directos', favs: 'Favoritos', ajustes: 'Ajustes' };
 
   // ---------- Estado ----------
   const state = { index: null, chMap: new Map(), days: {}, tab: 'guia', day: null, cat: 'Todos', hour: 'now', q: '' };
   const favs = loadFavs();
+
+  // ---------- Ajustes ----------
+  const DEFAULTS = {
+    mode: 'auto', theme: 'aurora', style: 'glass', radius: 'round', density: 'normal',
+    font: 'system', size: 100, bold: false, logos: true, showNext: true, showBar: true, motion: true,
+    startTab: 'guia', startCat: 'Todos', platform: 'all', hideEmpty: false, onlyLive: false,
+    refHour: 21, alarm: 10, hidden: []
+  };
+  const THEMES = [
+    ['aurora', 'Aurora', '#5ac8fa', '#a98bff'], ['oceano', 'Océano', '#34c7ff', '#0a84ff'],
+    ['atardecer', 'Atardecer', '#ff9f0a', '#ff375f'], ['bosque', 'Bosque', '#30d158', '#00c7be'],
+    ['neon', 'Neón', '#ff2bd6', '#00f0ff'], ['sakura', 'Sakura', '#ff7eb6', '#c084fc'],
+    ['lava', 'Lava', '#ff453a', '#ff9f0a'], ['uva', 'Uva', '#bf5af2', '#5e5ce6'],
+    ['menta', 'Menta', '#63e6be', '#4dabf7'], ['oro', 'Oro', '#ffd60a', '#ff9f0a'],
+    ['electrico', 'Eléctrico', '#00a9ff', '#6fd400'], ['amarillo', 'Noche amarilla', '#f2ff00', '#222'],
+    ['hielo', 'Hielo', '#a5d8ff', '#d0bfff'], ['cafe', 'Café', '#d4a373', '#5c3d2e'],
+    ['grafito', 'Grafito', '#8e8e93', '#2c2c2e']
+  ];
+  const STYLES = [
+    ['glass', 'Liquid Glass', 'Cristal translúcido'], ['crystal', 'Cristal+', 'Más transparente y brillante'],
+    ['solid', 'Sólido', 'Opaco, sin desenfoque'], ['minimal', 'Minimal', 'Plano y limpio']
+  ];
+  const settings = loadSettings();
+  function loadSettings() {
+    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gtv.settings') || '{}') }; } catch { return { ...DEFAULTS }; }
+  }
+  function saveSettings() {
+    try { localStorage.setItem('gtv.settings', JSON.stringify(settings)); } catch {}
+  }
+  const darkMQ = matchMedia('(prefers-color-scheme: light)');
+  function applySettings() {
+    const d = document.documentElement;
+    const mode = settings.mode === 'auto' ? (darkMQ.matches ? 'light' : 'dark') : settings.mode;
+    Object.assign(d.dataset, {
+      mode, theme: settings.theme, style: settings.style, radius: settings.radius, density: settings.density,
+      font: settings.font, bold: settings.bold ? '1' : '0', logos: settings.logos ? '1' : '0', motion: settings.motion ? '1' : '0'
+    });
+    d.style.setProperty('--fs', settings.size / 100);
+    requestAnimationFrame(() => {
+      const bg = getComputedStyle(d).getPropertyValue('--bg').trim();
+      const m = document.getElementById('themeColor');
+      if (m && bg) m.setAttribute('content', bg);
+    });
+  }
+  darkMQ.addEventListener?.('change', () => settings.mode === 'auto' && applySettings());
+  applySettings();
 
   function loadFavs() {
     try {
@@ -82,8 +128,13 @@
   }
   const loadAll = () => Promise.all(state.index.days.filter(d => d >= todayIso()).map(loadDay));
 
+  function visibleChannels() {
+    const hid = new Set(settings.hidden);
+    return state.index.channels.filter(c =>
+      !hid.has(c.id) && (settings.platform === 'all' || c.pl === settings.platform));
+  }
   function channelsFiltered() {
-    let chs = state.index.channels;
+    let chs = visibleChannels();
     const c = state.cat;
     if (c === 'DAZN') chs = chs.filter(x => x.pl === 'DAZN');
     else if (c !== 'Todos') chs = chs.filter(x => x.c === c);
@@ -112,7 +163,7 @@
   function refTime() {
     const today = todayIso();
     if (state.day === today && state.hour === 'now') return { t: nowS(), live: true };
-    const h = state.hour === 'now' ? 21 : +state.hour;
+    const h = state.hour === 'now' ? +settings.refHour : +state.hour;
     const d = new Date(state.day + 'T00:00:00');
     d.setHours(h, 0, 0, 0);
     return { t: Math.floor(d / 1000), live: false };
@@ -124,24 +175,26 @@
     const progs = await loadDay(state.day);
     const { t, live } = refTime();
     const chs = channelsFiltered();
-    if (!chs.length) { main.innerHTML = empty('Sin canales'); return; }
+    if (!chs.length) { main.innerHTML = empty('Sin canales', 'Revisa los canales ocultos o la plataforma en Ajustes.'); return; }
     let html = '';
     for (const ch of chs) {
       const list = progs[ch.i];
       const i = findAt(list, t);
+      if (settings.hideEmpty && i < 0) continue;
+      if (settings.onlyLive && !(i >= 0 && /^DIRECTO\b/i.test(list[i][0] <= t ? list[i][2] : ''))) continue;
       let curHtml = '<div class="p-sub">Sin programación</div>', nextHtml = '', bar = '';
       if (i >= 0) {
         const cur = view(list[i]);
         const on = cur.start <= t && t < cur.stop;
         curHtml = `<div class="p-title">${esc(cur.title)}</div><div class="p-sub">${hm(cur.start)}–${hm(cur.stop)}${cur.sub ? ' · ' + esc(cur.sub) : cur.genre ? ' · ' + esc(cur.genre) : ''}</div>`;
-        if (live && on) bar = `<div class="bar"><i style="width:${Math.min(100, ((t - cur.start) / (cur.stop - cur.start)) * 100).toFixed(1)}%"></i></div>`;
+        if (live && on && settings.showBar) bar = `<div class="bar"><i style="width:${Math.min(100, ((t - cur.start) / (cur.stop - cur.start)) * 100).toFixed(1)}%"></i></div>`;
         const nx = list[i + 1];
-        if (nx) { const n = view(nx); nextHtml = `<div class="p-next">${hm(n.start)} <b>${esc(n.title)}</b></div>`; }
+        if (nx && settings.showNext) { const n = view(nx); nextHtml = `<div class="p-next">${hm(n.start)} <b>${esc(n.title)}</b></div>`; }
         if (cur.live && on && live) curHtml = curHtml.replace('<div class="p-title">', '<div class="p-title"><span class="tag live">DIRECTO</span> ');
       }
       html += `<button class="card" data-ch="${ch.i}">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc(ch.n)}</span>${daznTag(ch)}</div>${curHtml}${bar}${nextHtml}</div>${starBtn(ch)}</button>`;
     }
-    main.innerHTML = html;
+    main.innerHTML = html || empty(settings.onlyLive ? 'Ningún directo ahora' : 'Sin programación', settings.onlyLive ? 'Desactiva «Solo directos» en Ajustes para ver todo.' : '');
   }
 
   // Agrupa eventos con el mismo título y hora emitidos en varios canales
@@ -209,7 +262,7 @@
     for (const day of state.index.days) {
       if (day < todayIso()) continue;
       const progs = state.days[day];
-      for (const ch of state.index.channels) {
+      for (const ch of visibleChannels()) {
         for (const p of progs[ch.i] || []) {
           if (p[1] <= n) continue;
           if (isoDay(new Date(p[0] * 1000)) !== day && p[0] > n) continue; // evita duplicados entre días
@@ -288,6 +341,134 @@
     main.innerHTML = groups.length ? byDay(groups) : empty('Sin resultados', `No hay nada con «${state.q.trim()}» en los próximos días.`);
   }
 
+  // ---------- Pantalla de ajustes ----------
+  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) =>
+    `<button class="${String(settings[key]) === String(v) ? 'on' : ''}" data-set="${key}" data-val="${v}">${esc(l)}</button>`).join('')}</div>`;
+  const sw = (key, label, hint) => `<label class="row"><span class="lbl">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span><input type="checkbox" class="switch" data-set="${key}" ${settings[key] ? 'checked' : ''}></label>`;
+  const sel = (key, label, opts) => `<label class="row"><span class="lbl">${esc(label)}</span><select class="sel" data-set="${key}">${opts.map(([v, l]) =>
+    `<option value="${v}" ${String(settings[key]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+
+  function renderSettings() {
+    const hours = Array.from({ length: 24 }, (_, h) => [h, pad(h) + ':00']);
+    const hiddenN = settings.hidden.length;
+    const total = state.index.channels.length;
+    const up = new Date(state.index.updated);
+    main.innerHTML = `
+      <div class="section-h">Apariencia</div>
+      <div class="group">
+        <div class="block"><span class="lbl">Modo</span>${seg('mode', [['auto', 'Auto'], ['light', 'Claro'], ['dark', 'Oscuro'], ['black', 'Negro']])}</div>
+        <div class="block"><span class="lbl">Tema de color</span><div class="swatches">${THEMES.map(([id, n, a, b]) =>
+          `<button class="sw ${settings.theme === id ? 'on' : ''}" data-set="theme" data-val="${id}"><i style="background:linear-gradient(135deg,${a},${b})"></i>${esc(n)}</button>`).join('')}</div></div>
+        <div class="block"><span class="lbl">Estilo</span><div class="styles">${STYLES.map(([id, n, d]) =>
+          `<button class="st ${settings.style === id ? 'on' : ''}" data-set="style" data-val="${id}"><div class="demo"><b></b></div>${esc(n)}<small>${esc(d)}</small></button>`).join('')}</div></div>
+        <div class="block"><span class="lbl">Esquinas</span>${seg('radius', [['round', 'Redondas'], ['soft', 'Suaves'], ['square', 'Rectas']])}</div>
+        <div class="block"><span class="lbl">Densidad</span>${seg('density', [['compact', 'Compacta'], ['normal', 'Normal'], ['comfy', 'Amplia']])}</div>
+        ${sw('motion', 'Animaciones', 'Transiciones y efectos de movimiento')}
+      </div>
+
+      <div class="section-h">Texto</div>
+      <div class="group">
+        <div class="block"><span class="lbl">Tamaño de letra · <b id="sizeVal">${settings.size}%</b></span>
+          <div class="range-row"><span class="a">A</span><input type="range" class="range" min="80" max="150" step="5" value="${settings.size}" data-set="size"><span class="b">A</span></div>
+          <div class="preview"><div class="p-title">Real Madrid - FC Barcelona</div><div class="p-sub">21:00–23:00 · LALIGA EA SPORTS</div></div>
+        </div>
+        <div class="block"><span class="lbl">Tipo de letra</span>${seg('font', [['system', 'Sistema'], ['rounded', 'Redonda'], ['serif', 'Serif'], ['mono', 'Mono']])}</div>
+        ${sw('bold', 'Texto en negrita')}
+      </div>
+
+      <div class="section-h">Guía</div>
+      <div class="group">
+        <div class="block"><span class="lbl">Plataformas</span>${seg('platform', [['all', 'Todas'], ['M+', 'Movistar+'], ['DAZN', 'DAZN']])}</div>
+        <button class="row" data-open="channels"><span class="lbl">Canales visibles</span><span class="val">${total - hiddenN} de ${total}</span><span class="chev">›</span></button>
+        ${sw('logos', 'Mostrar logos de canales')}
+        ${sw('showNext', 'Mostrar lo siguiente', 'El programa que viene después')}
+        ${sw('showBar', 'Barra de progreso')}
+        ${sw('hideEmpty', 'Ocultar canales sin programación')}
+        ${sw('onlyLive', 'Solo directos en la guía', 'Muestra solo canales que emiten en directo')}
+        ${sel('refHour', 'Hora al ver otros días', hours)}
+      </div>
+
+      <div class="section-h">Al abrir la app</div>
+      <div class="group">
+        ${sel('startTab', 'Pestaña de inicio', [['guia', 'Guía'], ['directo', 'Directos'], ['favs', 'Favoritos']])}
+        ${sel('startCat', 'Categoría de inicio', CATS.map(c => [c, c]))}
+      </div>
+
+      <div class="section-h">Calendario</div>
+      <div class="group">
+        ${sel('alarm', 'Aviso antes de empezar', [[0, 'Sin aviso'], [5, '5 min'], [10, '10 min'], [15, '15 min'], [30, '30 min'], [60, '1 hora']])}
+      </div>
+
+      <div class="section-h">Favoritos</div>
+      <div class="group">
+        <div class="row"><span class="lbl">${favs.ch.size} canales · ${favs.kw.length} seguimientos</span></div>
+        <button class="row" data-act="export"><span class="lbl">Copiar copia de seguridad</span><span class="chev">›</span></button>
+        <button class="row" data-act="import"><span class="lbl">Restaurar copia</span><span class="chev">›</span></button>
+        <button class="row" data-act="clearFavs"><span class="lbl" style="color:var(--live)">Borrar todos los favoritos</span></button>
+      </div>
+      <p class="note">La copia de seguridad incluye favoritos y ajustes. Sirve para pasarlos a otro móvil.</p>
+
+      <div class="section-h">Datos</div>
+      <div class="group">
+        <div class="row"><span class="lbl">Guía actualizada<small>${esc(up.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }))}</small></span></div>
+        <button class="row" data-act="refresh"><span class="lbl">Recargar guía ahora</span><span class="chev">›</span></button>
+        <button class="row" data-act="reset"><span class="lbl" style="color:var(--live)">Restablecer ajustes</span></button>
+      </div>
+      <p class="note">Programación de Movistar Plus+ y DAZN España a partir de la guía pública EPG dobleM. Se actualiza cada 4 horas.</p>`;
+  }
+
+  function setSetting(key, val) {
+    if (typeof DEFAULTS[key] === 'number') val = +val;
+    if (typeof DEFAULTS[key] === 'boolean') val = !!val;
+    settings[key] = val;
+    saveSettings();
+    applySettings();
+  }
+
+  function openChannelManager() {
+    const hid = new Set(settings.hidden);
+    const groups = {};
+    for (const ch of state.index.channels) (groups[ch.pl === 'DAZN' ? 'DAZN' : ch.c] ||= []).push(ch);
+    let html = `<div class="sh-head"><div class="body"><h2>Canales visibles</h2><div class="sub">Desmarca los que no quieras ver</div></div></div>
+      <div class="actions" style="margin-bottom:10px"><button class="btn ghost" data-act="showAll">Mostrar todos</button><button class="btn ghost" data-act="hideAll">Ocultar todos</button></div>`;
+    for (const [g, list] of Object.entries(groups)) {
+      html += `<div class="section-h">${esc(g)}</div><div class="group" style="padding:0 10px">` + list.map(ch =>
+        `<label class="ch-toggle">${logo(ch)}<span class="lbl">${esc(ch.n)}</span><input type="checkbox" class="switch" data-hide="${esc(ch.id)}" ${hid.has(ch.id) ? '' : 'checked'}></label>`).join('') + '</div>';
+    }
+    openSheet(html);
+  }
+
+  async function doAction(act) {
+    if (act === 'export') {
+      const data = JSON.stringify({ app: 'guiatv', favs: { ch: [...favs.ch], kw: favs.kw }, settings });
+      try { await navigator.clipboard.writeText(data); toast('Copia guardada en el portapapeles'); }
+      catch { prompt('Copia este texto y guárdalo:', data); }
+    } else if (act === 'import') {
+      const txt = prompt('Pega aquí tu copia de seguridad:');
+      if (!txt) return;
+      try {
+        const o = JSON.parse(txt);
+        if (o.favs) { favs.ch = new Set(o.favs.ch || []); favs.kw = o.favs.kw || []; saveFavs(); }
+        if (o.settings) { Object.assign(settings, DEFAULTS, o.settings); saveSettings(); applySettings(); }
+        toast('Copia restaurada'); render();
+      } catch { toast('Ese texto no es una copia válida'); }
+    } else if (act === 'clearFavs') {
+      if (!confirm('¿Borrar todos los canales favoritos y seguimientos?')) return;
+      favs.ch.clear(); favs.kw = []; saveFavs(); toast('Favoritos borrados'); render();
+    } else if (act === 'reset') {
+      if (!confirm('¿Volver a los ajustes por defecto? Tus favoritos no se borran.')) return;
+      Object.keys(settings).forEach(k => delete settings[k]);
+      Object.assign(settings, DEFAULTS, { hidden: [] }); saveSettings(); applySettings(); toast('Ajustes restablecidos'); render();
+    } else if (act === 'refresh') {
+      try { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.endsWith('-data')).map(k => caches.delete(k))); } catch {}
+      location.reload();
+    } else if (act === 'showAll' || act === 'hideAll') {
+      settings.hidden = act === 'showAll' ? [] : state.index.channels.map(c => c.id);
+      saveSettings();
+      document.querySelectorAll('[data-hide]').forEach(i => (i.checked = act === 'showAll'));
+    }
+  }
+
   // ---------- Hojas ----------
   function openSheet(html) {
     $('#sheetBody').innerHTML = html;
@@ -297,6 +478,7 @@
   function closeSheet() {
     $('#sheetWrap').hidden = true;
     document.body.style.overflow = '';
+    if (state.tab === 'ajustes') renderSettings();
   }
 
   async function openChannel(idx) {
@@ -357,7 +539,7 @@
     const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GuiaTV//ES', 'BEGIN:VEVENT',
       `UID:${c}-${s}@guiatv`, `DTSTAMP:${f(nowS())}`, `DTSTART:${f(v.start)}`, `DTEND:${f(v.stop)}`,
       `SUMMARY:${e(v.title)} (${e(ch.n)})`, `LOCATION:${e(ch.n)}`, `DESCRIPTION:${e([v.sub, v.syn].filter(Boolean).join('\n'))}`,
-      'BEGIN:VALARM', 'TRIGGER:-PT10M', 'ACTION:DISPLAY', `DESCRIPTION:${e(v.title)}`, 'END:VALARM',
+      ...(+settings.alarm > 0 ? ['BEGIN:VALARM', `TRIGGER:-PT${+settings.alarm}M`, 'ACTION:DISPLAY', `DESCRIPTION:${e(v.title)}`, 'END:VALARM'] : []),
       'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
     const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
     const a = document.createElement('a');
@@ -379,16 +561,20 @@
     const days = state.index.days.filter(d => d >= t);
     if (!days.includes(state.day)) state.day = days[0] || t;
     $('#days').innerHTML = days.map(d => `<button class="chip ${d === state.day ? 'on' : ''}" data-day="${d}">${esc(dayLabel(d))}</button>`).join('');
-    $('#days').hidden = state.tab === 'favs' || !!state.q;
+    $('#days').hidden = state.tab === 'favs' || state.tab === 'ajustes' || !!state.q;
   }
   function renderCats() {
-    $('#cats').innerHTML = CATS.map(c => `<button class="chip ${c === state.cat ? 'on accent' : ''}" data-cat="${c}">${c}</button>`).join('');
-    $('#cats').hidden = state.tab === 'favs' || !!state.q;
+    const vis = visibleChannels();
+    const cats = CATS.filter(c => c === 'Todos' || (c === 'DAZN' ? settings.platform === 'all' && vis.some(x => x.pl === 'DAZN') : vis.some(x => x.c === c)));
+    if (!cats.includes(state.cat)) state.cat = 'Todos';
+    $('#cats').innerHTML = cats.map(c => `<button class="chip ${c === state.cat ? 'on accent' : ''}" data-cat="${c}">${c}</button>`).join('');
+    $('#cats').hidden = state.tab === 'favs' || state.tab === 'ajustes' || !!state.q;
+    $('#searchBox').hidden = state.tab === 'ajustes';
   }
   function renderHour() {
     const sel = $('#hourSel');
     const isToday = state.day === todayIso();
-    let opts = `<option value="now">${isToday ? 'Ahora' : '21:00'}</option>`;
+    let opts = `<option value="now">${isToday ? 'Ahora' : pad(settings.refHour) + ':00'}</option>`;
     for (let h = 0; h < 24; h++) opts += `<option value="${h}">${pad(h)}:00</option>`;
     sel.innerHTML = opts;
     sel.value = state.hour;
@@ -396,17 +582,25 @@
   }
 
   function render() {
-    $('#pageTitle').textContent = state.q ? 'Buscar' : TITLES[state.tab];
+    $('#pageTitle').textContent = state.q && state.tab !== 'ajustes' ? 'Buscar' : TITLES[state.tab];
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
     renderDays(); renderCats(); renderHour();
-    const run = state.q ? renderSearch : state.tab === 'guia' ? renderGuia : state.tab === 'directo' ? renderDirecto : renderFavs;
-    return run().catch(err => {
+    const run = state.q && state.tab !== 'ajustes' ? renderSearch : state.tab === 'guia' ? renderGuia : state.tab === 'directo' ? renderDirecto : state.tab === 'ajustes' ? renderSettings : renderFavs;
+    return Promise.resolve().then(run).catch(err => {
       console.error(err);
       main.innerHTML = empty('No se pudo cargar la guía', navigator.onLine ? 'Inténtalo de nuevo en un momento.' : 'Sin conexión y sin datos guardados para este día.');
     });
   }
 
   document.addEventListener('click', e => {
+    const sEl = e.target.closest('button[data-set]');
+    if (sEl) {
+      setSetting(sEl.dataset.set, sEl.dataset.val);
+      const y = scrollY; renderSettings(); scrollTo(0, y);
+      return;
+    }
+    const aEl = e.target.closest('[data-act],[data-open]');
+    if (aEl) { aEl.dataset.open === 'channels' ? openChannelManager() : doAction(aEl.dataset.act); return; }
     const el = e.target.closest('[data-star],[data-follow],[data-delkw],[data-ics],[data-ev],[data-ch],[data-day],[data-cat],[data-tab],[data-close]');
     if (!el) return;
     const d = el.dataset;
@@ -440,6 +634,26 @@
       state.tab = d.tab; render(); scrollTo({ top: 0 }); return;
     }
     if (d.close !== undefined) closeSheet();
+  });
+
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.dataset.hide !== undefined) {
+      const hid = new Set(settings.hidden);
+      t.checked ? hid.delete(t.dataset.hide) : hid.add(t.dataset.hide);
+      settings.hidden = [...hid]; saveSettings();
+      return;
+    }
+    if (!t.dataset.set || t.tagName === 'BUTTON') return;
+    setSetting(t.dataset.set, t.type === 'checkbox' ? t.checked : t.value);
+    if (t.type === 'range') { const y = scrollY; renderSettings(); scrollTo(0, y); }
+  });
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.type === 'range' && t.dataset.set === 'size') {
+      document.documentElement.style.setProperty('--fs', t.value / 100);
+      const v = $('#sizeVal'); if (v) v.textContent = t.value + '%';
+    }
   });
 
   $('#hourSel').addEventListener('change', e => { state.hour = e.target.value; render(); });
@@ -483,6 +697,8 @@
     }
     state.index.channels.forEach(c => state.chMap.set(c.i, c));
     state.day = todayIso();
+    state.tab = settings.startTab;
+    state.cat = settings.startCat;
     const up = new Date(state.index.updated);
     $('#updated').textContent = `Movistar Plus+ y DAZN · act. ${up.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} ${pad(up.getHours())}:${pad(up.getMinutes())}`;
     render();

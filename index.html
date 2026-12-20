@@ -5,8 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Guía TV · Movistar+ y DAZN</title>
   <meta name="description" content="Programación completa de Movistar Plus+ y DAZN España, con favoritos.">
-  <meta name="theme-color" content="#0b0d14" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#eef1f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0c13" id="themeColor">
+  <script>
+    // Aplica los ajustes guardados antes de pintar (evita parpadeos de tema)
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('gtv.settings') || '{}'), d = document.documentElement;
+        var m = s.mode || 'auto';
+        if (m === 'auto') m = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        d.dataset.mode = m;
+        d.dataset.theme = s.theme || 'aurora';
+        d.dataset.style = s.style || 'glass';
+        d.dataset.radius = s.radius || 'round';
+        d.dataset.density = s.density || 'normal';
+        d.dataset.font = s.font || 'system';
+        d.style.setProperty('--fs', (s.size || 100) / 100);
+      } catch (e) {}
+    })();
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -27,7 +43,7 @@
       </div>
       <select id="hourSel" class="pill glass-btn" aria-label="Hora"></select>
     </div>
-    <label class="search">
+    <label class="search" id="searchBox">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2-1.4 1.4-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
       <input id="q" type="search" placeholder="Buscar programa, equipo, película…" autocomplete="off" enterkeyhint="search">
     </label>
@@ -49,6 +65,10 @@
     <button data-tab="favs">
       <svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"/></svg>
       <span>Favoritos</span>
+    </button>
+    <button data-tab="ajustes">
+      <svg viewBox="0 0 24 24"><path d="M13.7 2.5l.5 2.4c.6.2 1.1.5 1.6.9l2.3-.8 1.7 3-1.8 1.6a7 7 0 0 1 0 1.8l1.8 1.6-1.7 3-2.3-.8c-.5.4-1 .7-1.6.9l-.5 2.4h-3.4l-.5-2.4a6.8 6.8 0 0 1-1.6-.9l-2.3.8-1.7-3 1.8-1.6a7 7 0 0 1 0-1.8L2.8 8l1.7-3 2.3.8c.5-.4 1-.7 1.6-.9l.5-2.4h3.4ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/></svg>
+      <span>Ajustes</span>
     </button>
   </nav>
 
