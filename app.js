@@ -230,7 +230,7 @@
       if (i >= 0) {
         const cur = view(list[i]);
         const on = cur.start <= t && t < cur.stop;
-        curHtml = `<div class="p-title">${esc(cur.title)}</div><div class="p-sub">${hm(cur.start)}–${hm(cur.stop)}${cur.sub ? ' · ' + esc(cur.sub) : cur.genre ? ' · ' + esc(cur.genre) : ''}</div>`;
+        curHtml = `<div class="p-title">${titleHtml(cur, ch)}</div><div class="p-sub">${hm(cur.start)}–${hm(cur.stop)}${cur.sub ? ' · ' + compHtml(cur, cur.sub) : cur.genre ? ' · ' + esc(cur.genre) : ''}</div>`;
         if (live && on && settings.showBar) bar = `<div class="bar"><i style="width:${Math.min(100, ((t - cur.start) / (cur.stop - cur.start)) * 100).toFixed(1)}%"></i></div>`;
         const nx = list[i + 1];
         if (nx && settings.showNext) { const n = view(nx); nextHtml = `<div class="p-next">${hm(n.start)} <b>${esc(n.title)}</b></div>`; }
@@ -257,7 +257,7 @@
     const { v, chs } = g;
     const n = nowS();
     const on = v.start <= n && n < v.stop;
-    const chHtml = chs.map(c => `<span class="${c.pl === 'DAZN' ? 'dazn' : ''}">${esc(c.n)}</span>`).join('');
+    const chHtml = chs.map(c => `<span class="${c.pl === 'DAZN' ? 'dazn' : ''}">${c.ic ? imgTag(c.ic, 'chl') : ''}${esc(c.n)}</span>`).join('');
     const data = esc(JSON.stringify({ c: chs[0].i, s: v.start }));
     return `<button class="card ev ${on ? 'now' : ''}" data-ev='${data}'>
       <div class="time"><b>${hm(v.start)}</b><span>${showDay ? esc(dayLabel(isoDay(new Date(v.start * 1000)))) : hm(v.stop)}</span></div>
@@ -265,8 +265,8 @@
         ${on ? (v.live ? '<span class="tag live">EN DIRECTO</span>' : '<span class="tag now">AHORA</span>') : ''}
         ${!v.live && v.sporty && (v.resumen || v.teams.length) ? `<span class="tag rep">${v.resumen ? 'RESUMEN' : 'REPETICIÓN'}</span>` : ''}
         ${g.m && g.m.t ? `<span class="tag fav">${FTYPES[g.m.t].ic} ${esc(g.m.v)}</span>` : ''}
-        <div class="p-title">${esc(v.title)}</div>
-        <div class="p-sub">${esc(v.sub || v.genre || '')}</div>
+        <div class="p-title">${titleHtml(v, chs[0])}</div>
+        <div class="p-sub">${v.sub ? compHtml(v, v.sub) : esc(v.genre || '')}</div>
         <div class="chs">${chHtml}</div>
       </div></button>`;
   }
@@ -400,7 +400,7 @@
     entries.sort((a, b) => (a.ch ? 0 : order[a.it.t]) - (b.ch ? 0 : order[b.it.t]));
     const rows = entries.map(e => {
       const on = sel.has(e.key);
-      const ic = e.ch ? logo(e.ch, 'sm') : `<span class="ic">${(e.it.t === 'equipo' || e.it.t === 'jugador') && e.it.s ? sportIc(e.it.s) : FTYPES[e.it.t].ic}</span>`;
+      const ic = e.ch ? logo(e.ch, 'sm') : entIcon(e.it.v, e.it.t, e.it.s || '');
       const name = e.ch ? e.ch.n : e.it.v;
       const sub = e.ch ? `Canal · ${e.ch.pl === 'DAZN' ? 'DAZN' : 'Movistar Plus+'}` : `${FTYPES[e.it.t].one}${e.it.s ? ' · ' + e.it.s : ''}`;
       const del = e.ch ? `data-delch="${esc(e.ch.id)}"` : `data-delfav="${e.i}"`;
@@ -505,6 +505,29 @@
   const SPORT_IC = { 'Fútbol': '⚽', 'Baloncesto': '🏀', 'Tenis': '🎾', 'Golf': '⛳', 'Fórmula 1': '🏎️', 'Motociclismo': '🏍️', 'Motor': '🏁', 'Rugby': '🏉', 'Fútbol americano': '🏈', 'Balonmano': '🤾', 'Ciclismo': '🚴', 'Hockey': '🏒', 'Hockey hielo': '🏒', 'Esquí alpino': '⛷️', 'Atletismo': '🏃', 'Boxeo': '🥊', 'Pádel': '🎾', 'Voleibol': '🏐', 'Natación': '🏊' };
   const sportIc = sp => SPORT_IC[sp] || '🏅';
 
+  // ---------- Escudos y logos (data/logos.json, generado por la actualización automática) ----------
+  let LOGOS = { teams: {}, comps: {} };
+  const LOGO_SKIP = new Set(['fc', 'cf', 'cd', 'rcd', 'ud', 'sd', 'ca', 'rc', 'club', 'sad', 'ac', 'afc', 'sc', 'bc', 'ssc', 'as', 'de', 'del', 'la', 'el']);
+  const logoKey = n => norm(n).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w && !LOGO_SKIP.has(w)).join(' ');
+  const crestUrl = (name, sport) => LOGOS.teams[norm(sport || '') + '|' + logoKey(name)] || '';
+  const compUrl = name => (name && LOGOS.comps[logoKey(name)]) || '';
+  const imgTag = (u, cls) => u ? `<img class="${cls}" src="${esc(u)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+  // Título con el escudo delante de cada equipo
+  function titleHtml(v, ch) {
+    if (!v.teams.length) return esc(v.title);
+    const sp = sportOf(v, ch);
+    const sep = (v.title.match(/\s+(-|@|vs\.?)\s+/i) || [, '-'])[1];
+    return v.teams.map(t => `${imgTag(crestUrl(t, sp), 'tc')}${esc(t)}`).join(` ${esc(sep)} `);
+  }
+  // Texto con el logo de la competición delante
+  const compHtml = (v, text) => (text ? imgTag(compUrl(v.comp), 'cl') : '') + esc(text);
+  // Icono de un equipo / competición (escudo si lo hay, si no el emoji)
+  function entIcon(name, t, sport) {
+    const u = t === 'equipo' ? crestUrl(name, sport) : t === 'competicion' ? compUrl(name) : '';
+    return u ? `<span class="ic crest"><img src="${esc(u)}" alt="" loading="lazy" onerror="this.parentNode.textContent='${(t === 'competicion' ? '🏆' : sportIc(sport))}'"></span>`
+      : `<span class="ic">${(t === 'equipo' || t === 'jugador') && sport ? sportIc(sport) : FTYPES[t].ic}</span>`;
+  }
+
   async function renderSearch() {
     const raw = state.q.trim();
     const q = cleanHay(raw);
@@ -544,7 +567,7 @@
       const o = FTYPES[k], show = list.slice(0, 10), more = list.slice(10, 50);
       const row = h => {
         const seen = new Set(), comps = [...h.e.comps.entries()].sort((a, b) => b[1] - a[1]).map(c => c[0]).filter(c => !seen.has(norm(c)) && seen.add(norm(c))).slice(0, 2).join(', ');
-        return `<div class="ent"><span class="ic">${sportIc(h.e.sport)}</span><span class="lbl">${esc(h.e.name)}<small><b>${esc(h.e.sport)}</b>${comps ? ' · ' + esc(comps) : ''}</small><small>${h.e.n} ${h.e.n === 1 ? 'emisión' : 'emisiones'}${h.e.live ? ` · ${h.e.live} en directo` : ''}</small></span>${favBtn(h.e.name, k, h.e.sport)}</div>`;
+        return `<div class="ent">${entIcon(h.e.name, k, h.e.sport)}<span class="lbl">${esc(h.e.name)}<small><b>${esc(h.e.sport)}</b>${comps ? ' · ' + esc(comps) : ''}</small><small>${h.e.n} ${h.e.n === 1 ? 'emisión' : 'emisiones'}${h.e.live ? ` · ${h.e.live} en directo` : ''}</small></span>${favBtn(h.e.name, k, h.e.sport)}</div>`;
       };
       return `<div class="section-h">${o.ic} ${o.n}</div><div class="group">${show.map(row).join('')}${more.length ? `<details class="more"><summary>Ver ${more.length} más</summary>${more.map(row).join('')}</details>` : ''}</div>`;
     };
@@ -710,7 +733,7 @@
     html += list.map(p => {
       const v = view(p);
       const cls = v.stop <= n ? 'past' : v.start <= n ? 'cur' : '';
-      return `<button class="slot ${cls}" data-ev='${esc(JSON.stringify({ c: idx, s: v.start }))}'><span class="t">${hm(v.start)}</span><span class="body"><span class="p-title" style="font-size:15px">${v.live ? '<span class="tag live">DIRECTO</span> ' : ''}${esc(v.title)}</span><span class="p-sub">${esc(v.sub || v.genre || '')}</span></span></button>`;
+      return `<button class="slot ${cls}" data-ev='${esc(JSON.stringify({ c: idx, s: v.start }))}'><span class="t">${hm(v.start)}</span><span class="body"><span class="p-title" style="font-size:15px">${v.live ? '<span class="tag live">DIRECTO</span> ' : ''}${titleHtml(v, ch)}</span><span class="p-sub">${v.sub ? compHtml(v, v.sub) : esc(v.genre || '')}</span></span></button>`;
     }).join('') || empty('Sin programación');
     openSheet(html);
     const cur = $('.slot.cur', $('#sheet'));
@@ -741,11 +764,11 @@
     if (!v.teams.length && !v.comp) follow.push([v.title, 'programa', '']);
     const n = nowS();
     const on = v.start <= n && n < v.stop;
-    const html = `<div class="sh-head">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc([ch, ...also].map(x => x.n).join(' · '))}</span>${daznTag(ch)}</div><h2>${on && v.live ? '<span class="tag live">EN DIRECTO</span> ' : ''}${esc(v.title)}</h2></div></div>
+    const html = `<div class="sh-head">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc([ch, ...also].map(x => x.n).join(' · '))}</span>${daznTag(ch)}</div><h2>${on && v.live ? '<span class="tag live">EN DIRECTO</span> ' : ''}${titleHtml(v, ch)}</h2></div></div>
       <div class="detail-meta">${esc(longDay(day))} · ${hm(v.start)}–${hm(v.stop)}${v.sub ? '<br>' + esc(v.sub) : ''}${v.genre || v.meta ? '<br>' + esc([v.genre, v.meta].filter(Boolean).join(' · ')) : ''}</div>
       ${v.syn ? `<p class="detail-syn">${esc(v.syn)}</p>` : ''}
       <div class="follow"><h3>Seguir</h3><div class="chips">${follow.map(([f, t, sp]) => { const on = findFav(f, t, sp) >= 0;
-        return `<button class="chip ${on ? 'on accent' : ''}" data-follow="${esc(f)}" data-ftype="${t}" data-sport="${esc(sp)}">${on ? '✓' : (t === 'equipo' || t === 'jugador') && sp ? sportIc(sp) : FTYPES[t].ic} ${esc(f)}</button>`; }).join('')}
+        return `<button class="chip ${on ? 'on accent' : ''}" data-follow="${esc(f)}" data-ftype="${t}" data-sport="${esc(sp)}">${on ? '✓ ' : ''}${imgTag(t === 'equipo' ? crestUrl(f, sp) : t === 'competicion' ? compUrl(f) : '', 'tc') || (on ? '' : ((t === 'equipo' || t === 'jugador') && sp ? sportIc(sp) : FTYPES[t].ic) + ' ')}${esc(f)}</button>`; }).join('')}
         ${[ch, ...also].map(c => `<button class="chip ${favs.ch.has(c.id) ? 'on accent' : ''}" data-chfav="${esc(c.id)}">${favs.ch.has(c.id) ? '✓' : '⭐'} ${esc(c.n)}</button>`).join('')}
         <button class="chip" data-followother="1">＋ Otro…</button></div></div>
       <div class="actions">
@@ -1045,6 +1068,7 @@
       return;
     }
     state.index.channels.forEach(c => state.chMap.set(c.i, c));
+    try { LOGOS = { teams: {}, comps: {}, ...(await getJSON('data/logos.json?v=' + encodeURIComponent(state.index.updated))) }; } catch {}
     state.day = todayIso();
     state.tab = settings.startTab;
     state.cat = settings.startCat;

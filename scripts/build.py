@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(__file__))
 from channels import CHANNELS
+import logos
 
 SOURCE = "https://raw.githubusercontent.com/davidmuma/EPG_dobleM/master/guiatv.xml"
 TZ = ZoneInfo("Europe/Madrid")
@@ -79,6 +80,7 @@ def main():
     first = today - timedelta(days=DAYS_BACK)
     last = today + timedelta(days=DAYS_AHEAD)
     days = {}  # 'YYYY-MM-DD' -> {channel_index: [prog,...]}
+    for_logos = []  # (título, género, canal) para buscar escudos
 
     for p in root.iter("programme"):
         cid = p.get("channel")
@@ -96,6 +98,8 @@ def main():
             continue
         genre, meta, syn = parse_desc(p.findtext("desc"))
         prog = [int(start.timestamp()), int(stop.timestamp()), title, genre, meta, syn]
+        if first <= start.date() <= last:
+            for_logos.append((title, genre, CHANNELS[wanted[cid]][1]))
         d = start.date()
         while d <= (stop - timedelta(seconds=1)).date():
             if first <= d <= last:
@@ -137,6 +141,12 @@ def main():
     }
     with open(os.path.join(OUT, "index.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
+
+    # Escudos y logos (si falla, la guía se publica igual)
+    try:
+        logos.build(for_logos, None, OUT)
+    except Exception as e:
+        print("Logos: no se pudieron actualizar ->", e)
 
     missing = [c[0] for i, c in enumerate(CHANNELS) if i not in present]
     print(f"Canales con datos: {len(channels)}/{len(CHANNELS)} · días: {day_list}")
