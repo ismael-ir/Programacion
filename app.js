@@ -1,0 +1,518 @@
+/* Guía TV · Movistar Plus+ y DAZN — PWA sin dependencias */
+(() => {
+  'use strict';
+
+  const $ = (s, el = document) => el.querySelector(s);
+  const main = $('#main');
+  const STAR = '<svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"/></svg>';
+  const CATS = ['Todos', 'Deportes', 'DAZN', 'Cine', 'Series', 'Docs', 'Infantil', 'Música', 'Noticias', 'TDT'];
+  const TITLES = { guia: 'Guía', directo: 'Directos', favs: 'Favoritos' };
+
+  // ---------- Estado ----------
+  const state = { index: null, chMap: new Map(), days: {}, tab: 'guia', day: null, cat: 'Todos', hour: 'now', q: '' };
+  const favs = loadFavs();
+
+  function loadFavs() {
+    try {
+      const f = JSON.parse(localStorage.getItem('gtv.favs') || '{}');
+      return { ch: new Set(f.ch || []), kw: f.kw || [] };
+    } catch { return { ch: new Set(), kw: [] }; }
+  }
+  function saveFavs() {
+    try { localStorage.setItem('gtv.favs', JSON.stringify({ ch: [...favs.ch], kw: favs.kw })); } catch {}
+  }
+
+  // ---------- Utilidades ----------
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const pad = n => String(n).padStart(2, '0');
+  const hm = ts => { const d = new Date(ts * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const todayIso = () => isoDay(new Date());
+  const nowS = () => Math.floor(Date.now() / 1000);
+  const dayLabel = iso => {
+    const t = todayIso();
+    const d = new Date(iso + 'T12:00:00');
+    const diff = Math.round((d - new Date(t + 'T12:00:00')) / 864e5);
+    if (diff === 0) return 'Hoy';
+    if (diff === 1) return 'Mañana';
+    if (diff === -1) return 'Ayer';
+    const s = d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }).replace('.', '');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  };
+  const longDay = iso => {
+    const s = new Date(iso + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    return dayLabel(iso) === 'Hoy' ? 'Hoy, ' + s : dayLabel(iso) === 'Mañana' ? 'Mañana, ' + s : s.charAt(0).toUpperCase() + s.slice(1);
+  };
+
+  // Convierte un programa crudo en algo presentable
+  // [start, stop, title, genre, meta, synopsis]
+  function view(p) {
+    let raw = p[2];
+    const live = /^DIRECTO\b/i.test(raw);
+    raw = raw.replace(/^DIRECTO\s+/i, '');
+    let [left, ...rest] = raw.split(' · ');
+    let right = rest.join(' · ');
+    left = left.replace(/\s+T\d+(\/\d+)?(\s*E\d+)?\s*$/, '').replace(/\s+E\d+\s*$/, '');
+    let title = left, sub = right, comp = '';
+    const m = left.match(/^([^:]{2,40}):\s+(.+)$/);
+    if (m && right && /(jornada|ronda|grupo|fase|final|semifinal|cuartos|octavos|diciembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|gp|gran premio|carrera|etapa|partido)/i.test(m[1])) {
+      title = m[2];
+      sub = `${right} · ${m[1]}`;
+      comp = right;
+    } else if (right && /^(LALIGA|Premier|Liga|NBA|NFL|Euroliga|Copa|Champions|Bundesliga|Serie A|Ligue|Mundial|Fórmula|MotoGP|ACB)/i.test(right)) {
+      comp = right;
+    }
+    const teams = title.split(/\s+(?:-|@|vs\.?)\s+/i).filter(t => t.length > 1 && t.length < 40);
+    return { start: p[0], stop: p[1], raw: p[2], title, sub, comp, teams: teams.length === 2 ? teams : [], genre: p[3], meta: p[4], syn: p[5], live };
+  }
+
+  // ---------- Datos ----------
+  async function getJSON(url) {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status + ' ' + url);
+    return r.json();
+  }
+  async function loadDay(day) {
+    if (state.days[day]) return state.days[day];
+    const v = encodeURIComponent(state.index.updated);
+    const data = await getJSON(`data/${day}.json?v=${v}`);
+    state.days[day] = data.p;
+    return data.p;
+  }
+  const loadAll = () => Promise.all(state.index.days.filter(d => d >= todayIso()).map(loadDay));
+
+  function channelsFiltered() {
+    let chs = state.index.channels;
+    const c = state.cat;
+    if (c === 'DAZN') chs = chs.filter(x => x.pl === 'DAZN');
+    else if (c !== 'Todos') chs = chs.filter(x => x.c === c);
+    return chs;
+  }
+
+  // ---------- Fragmentos de UI ----------
+  function logo(ch, cls = '') {
+    const ini = esc(ch.n.replace(/^M\+\s*/, 'M+ ').slice(0, 14));
+    return ch.ic
+      ? `<span class="logo ${cls}"><img loading="lazy" decoding="async" src="${esc(ch.ic)}" alt="" onerror="this.parentNode.textContent='${ini.replace(/'/g, '')}'"></span>`
+      : `<span class="logo ${cls}">${ini}</span>`;
+  }
+  const daznTag = ch => ch.pl === 'DAZN' ? '<span class="tag dazn">DAZN</span>' : '';
+  const starBtn = ch => `<span class="star ${favs.ch.has(ch.id) ? 'on' : ''}" role="button" aria-label="Favorito" data-star="${esc(ch.id)}">${STAR}</span>`;
+  const loader = () => '<div class="loader"><i></i></div>';
+  const empty = (t, s) => `<div class="empty"><b>${esc(t)}</b>${esc(s || '')}</div>`;
+
+  function findAt(list, t) {
+    if (!list) return -1;
+    for (let i = 0; i < list.length; i++) if (list[i][0] <= t && t < list[i][1]) return i;
+    for (let i = 0; i < list.length; i++) if (list[i][0] > t) return i;
+    return -1;
+  }
+
+  function refTime() {
+    const today = todayIso();
+    if (state.day === today && state.hour === 'now') return { t: nowS(), live: true };
+    const h = state.hour === 'now' ? 21 : +state.hour;
+    const d = new Date(state.day + 'T00:00:00');
+    d.setHours(h, 0, 0, 0);
+    return { t: Math.floor(d / 1000), live: false };
+  }
+
+  // ---------- Vistas ----------
+  async function renderGuia() {
+    main.innerHTML = loader();
+    const progs = await loadDay(state.day);
+    const { t, live } = refTime();
+    const chs = channelsFiltered();
+    if (!chs.length) { main.innerHTML = empty('Sin canales'); return; }
+    let html = '';
+    for (const ch of chs) {
+      const list = progs[ch.i];
+      const i = findAt(list, t);
+      let curHtml = '<div class="p-sub">Sin programación</div>', nextHtml = '', bar = '';
+      if (i >= 0) {
+        const cur = view(list[i]);
+        const on = cur.start <= t && t < cur.stop;
+        curHtml = `<div class="p-title">${esc(cur.title)}</div><div class="p-sub">${hm(cur.start)}–${hm(cur.stop)}${cur.sub ? ' · ' + esc(cur.sub) : cur.genre ? ' · ' + esc(cur.genre) : ''}</div>`;
+        if (live && on) bar = `<div class="bar"><i style="width:${Math.min(100, ((t - cur.start) / (cur.stop - cur.start)) * 100).toFixed(1)}%"></i></div>`;
+        const nx = list[i + 1];
+        if (nx) { const n = view(nx); nextHtml = `<div class="p-next">${hm(n.start)} <b>${esc(n.title)}</b></div>`; }
+        if (cur.live && on && live) curHtml = curHtml.replace('<div class="p-title">', '<div class="p-title"><span class="tag live">DIRECTO</span> ');
+      }
+      html += `<button class="card" data-ch="${ch.i}">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc(ch.n)}</span>${daznTag(ch)}</div>${curHtml}${bar}${nextHtml}</div>${starBtn(ch)}</button>`;
+    }
+    main.innerHTML = html;
+  }
+
+  // Agrupa eventos con el mismo título y hora emitidos en varios canales
+  function groupEvents(items) {
+    const map = new Map();
+    for (const { v, ch } of items) {
+      const k = v.start + '|' + norm(v.title);
+      if (!map.has(k)) map.set(k, { v, chs: [] });
+      const g = map.get(k);
+      if (!g.chs.includes(ch)) g.chs.push(ch);
+    }
+    return [...map.values()].sort((a, b) => a.v.start - b.v.start || a.v.title.localeCompare(b.v.title));
+  }
+
+  function eventCard(g, showDay = false) {
+    const { v, chs } = g;
+    const n = nowS();
+    const on = v.start <= n && n < v.stop;
+    const chHtml = chs.map(c => `<span class="${c.pl === 'DAZN' ? 'dazn' : ''}">${esc(c.n)}</span>`).join('');
+    const data = esc(JSON.stringify({ c: chs[0].i, s: v.start }));
+    return `<button class="card ev ${on ? 'now' : ''}" data-ev='${data}'>
+      <div class="time"><b>${hm(v.start)}</b><span>${showDay ? esc(dayLabel(isoDay(new Date(v.start * 1000)))) : hm(v.stop)}</span></div>
+      <div class="body">
+        ${on ? (v.live ? '<span class="tag live">EN DIRECTO</span>' : '<span class="tag now">AHORA</span>') : ''}
+        <div class="p-title">${esc(v.title)}</div>
+        <div class="p-sub">${esc(v.sub || v.genre || '')}</div>
+        <div class="chs">${chHtml}</div>
+      </div></button>`;
+  }
+
+  async function renderDirecto() {
+    main.innerHTML = loader();
+    const progs = await loadDay(state.day);
+    const items = [];
+    const n = nowS();
+    for (const ch of channelsFiltered()) {
+      for (const p of progs[ch.i] || []) {
+        if (!/^DIRECTO\b/i.test(p[2])) continue;
+        const v = view(p);
+        if (isoDay(new Date(v.start * 1000)) !== state.day) continue;
+        items.push({ v, ch });
+      }
+    }
+    const groups = groupEvents(items);
+    if (!groups.length) { main.innerHTML = empty('No hay directos', 'Prueba con otro día o categoría.'); return; }
+    const live = groups.filter(g => g.v.start <= n && n < g.v.stop);
+    const later = groups.filter(g => g.v.stop > n && !(g.v.start <= n));
+    const past = groups.filter(g => g.v.stop <= n);
+    let html = '';
+    if (live.length) html += `<div class="section-h">Ahora</div>` + live.map(g => eventCard(g)).join('');
+    if (later.length) html += `<div class="section-h">${state.day === todayIso() ? 'Más tarde' : esc(longDay(state.day))}</div>` + later.map(g => eventCard(g)).join('');
+    if (past.length) html += `<div class="section-h">Ya emitidos</div>` + past.map(g => eventCard(g)).join('');
+    main.innerHTML = html;
+  }
+
+  function matchKw(v, kws) {
+    const hay = norm(v.raw);
+    return kws.some(k => hay.includes(k));
+  }
+
+  async function upcoming(filterFn, limit) {
+    await loadAll();
+    const n = nowS();
+    const items = [];
+    for (const day of state.index.days) {
+      if (day < todayIso()) continue;
+      const progs = state.days[day];
+      for (const ch of state.index.channels) {
+        for (const p of progs[ch.i] || []) {
+          if (p[1] <= n) continue;
+          if (isoDay(new Date(p[0] * 1000)) !== day && p[0] > n) continue; // evita duplicados entre días
+          const v = view(p);
+          if (filterFn(v, ch)) items.push({ v, ch });
+        }
+      }
+    }
+    return groupEvents(items).slice(0, limit);
+  }
+
+  function byDay(groups) {
+    let html = '', last = '';
+    for (const g of groups) {
+      const d = isoDay(new Date(g.v.start * 1000));
+      if (d !== last) { html += `<div class="section-h">${esc(longDay(d))}</div>`; last = d; }
+      html += eventCard(g);
+    }
+    return html;
+  }
+
+  async function renderFavs() {
+    const t = nowS();
+    const today = todayIso();
+    let html = `<div class="kw-box glass">
+      <p>Sigue equipos, competiciones, series o lo que quieras. Te mostramos cuándo y dónde lo echan.</p>
+      <form class="kw-add" id="kwForm"><input id="kwIn" placeholder="Ej: Real Madrid, Fórmula 1, NBA…" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
+      <div class="kws">${favs.kw.map((k, i) => `<span class="kw">${esc(k)}<button data-delkw="${i}" aria-label="Quitar">×</button></span>`).join('')}</div>
+    </div>`;
+    const favChs = state.index.channels.filter(c => favs.ch.has(c.id));
+    if (favChs.length) {
+      const progs = await loadDay(today);
+      html += `<div class="section-h">Tus canales ahora</div><div class="fav-row">`;
+      for (const ch of favChs) {
+        const list = progs[ch.i];
+        const i = findAt(list, t);
+        const v = i >= 0 ? view(list[i]) : null;
+        html += `<button class="mini" data-ch="${ch.i}">${logo(ch)}<div class="ch-name">${esc(ch.n)}</div><div class="p-title">${v ? esc(v.title) : '—'}</div>${v ? `<div class="p-sub">hasta ${hm(v.stop)}</div>` : ''}</button>`;
+      }
+      html += `</div>`;
+    }
+    if (!favs.kw.length && !favChs.length) {
+      main.innerHTML = html + empty('Aún no tienes favoritos', 'Toca la ⭐ de un canal o añade un equipo arriba.');
+      bindKwForm();
+      return;
+    }
+    main.innerHTML = html + (favs.kw.length ? loader() : '');
+    bindKwForm();
+    if (favs.kw.length) {
+      const kws = favs.kw.map(norm);
+      const groups = await upcoming(v => matchKw(v, kws), 150);
+      main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + (groups.length ? byDay(groups) : empty('Nada programado', 'No hay emisiones en los próximos días.'));
+      bindKwForm();
+    }
+  }
+
+  function bindKwForm() {
+    const f = $('#kwForm');
+    if (!f) return;
+    f.onsubmit = e => {
+      e.preventDefault();
+      const v = $('#kwIn').value.trim();
+      if (v) addKw(v);
+    };
+  }
+  function addKw(v) {
+    if (!favs.kw.some(k => norm(k) === norm(v))) { favs.kw.push(v); saveFavs(); toast(`Siguiendo «${v}»`); }
+    if (state.tab === 'favs') renderFavs();
+  }
+
+  async function renderSearch() {
+    const q = norm(state.q.trim());
+    main.innerHTML = loader();
+    const groups = await upcoming(v => norm(v.raw).includes(q), 200);
+    if (norm(state.q.trim()) !== q) return; // la búsqueda cambió mientras cargaba
+    main.innerHTML = groups.length ? byDay(groups) : empty('Sin resultados', `No hay nada con «${state.q.trim()}» en los próximos días.`);
+  }
+
+  // ---------- Hojas ----------
+  function openSheet(html) {
+    $('#sheetBody').innerHTML = html;
+    $('#sheetWrap').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeSheet() {
+    $('#sheetWrap').hidden = true;
+    document.body.style.overflow = '';
+  }
+
+  async function openChannel(idx) {
+    const ch = state.chMap.get(idx);
+    const day = state.tab === 'guia' ? state.day : todayIso();
+    const progs = await loadDay(day);
+    const list = progs[idx] || [];
+    const n = nowS();
+    let html = `<div class="sh-head">${logo(ch)}<div class="body"><h2>${esc(ch.n)}</h2><div class="sub">${esc(longDay(day))} · ${ch.pl === 'DAZN' ? 'DAZN' : 'Movistar Plus+'}</div></div>${starBtn(ch)}</div>`;
+    html += list.map(p => {
+      const v = view(p);
+      const cls = v.stop <= n ? 'past' : v.start <= n ? 'cur' : '';
+      return `<button class="slot ${cls}" data-ev='${esc(JSON.stringify({ c: idx, s: v.start }))}'><span class="t">${hm(v.start)}</span><span class="body"><span class="p-title" style="font-size:15px">${v.live ? '<span class="tag live">DIRECTO</span> ' : ''}${esc(v.title)}</span><span class="p-sub">${esc(v.sub || v.genre || '')}</span></span></button>`;
+    }).join('') || empty('Sin programación');
+    openSheet(html);
+    const cur = $('.slot.cur', $('#sheet'));
+    if (cur) cur.scrollIntoView({ block: 'center' });
+  }
+
+  async function openEvent(c, s) {
+    const ch = state.chMap.get(c);
+    const day = isoDay(new Date(s * 1000));
+    const progs = await loadDay(day).catch(() => ({}));
+    let p = (progs[c] || []).find(x => x[0] === s);
+    if (!p) for (const d of Object.values(state.days)) { p = (d[c] || []).find(x => x[0] === s); if (p) break; }
+    if (!p) return;
+    const v = view(p);
+    // Otros canales que emiten lo mismo
+    const also = [];
+    for (const other of state.index.channels) {
+      if (other.i === c) continue;
+      for (const d of Object.values(state.days)) {
+        if ((d[other.i] || []).some(x => x[0] === s && norm(view(x).title) === norm(v.title))) { also.push(other); break; }
+      }
+    }
+    const follow = [...new Set([...v.teams, v.comp, !v.teams.length && !v.comp ? v.title : ''].filter(Boolean))];
+    const n = nowS();
+    const on = v.start <= n && n < v.stop;
+    const html = `<div class="sh-head">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc([ch, ...also].map(x => x.n).join(' · '))}</span>${daznTag(ch)}</div><h2>${on && v.live ? '<span class="tag live">EN DIRECTO</span> ' : ''}${esc(v.title)}</h2></div></div>
+      <div class="detail-meta">${esc(longDay(day))} · ${hm(v.start)}–${hm(v.stop)}${v.sub ? '<br>' + esc(v.sub) : ''}${v.genre || v.meta ? '<br>' + esc([v.genre, v.meta].filter(Boolean).join(' · ')) : ''}</div>
+      ${v.syn ? `<p class="detail-syn">${esc(v.syn)}</p>` : ''}
+      <div class="follow"><h3>Seguir</h3><div class="chips">${follow.map(f => `<button class="chip ${favs.kw.some(k => norm(k) === norm(f)) ? 'on accent' : ''}" data-follow="${esc(f)}">${favs.kw.some(k => norm(k) === norm(f)) ? '✓ ' : '＋ '}${esc(f)}</button>`).join('')}</div></div>
+      <div class="actions">
+        ${v.stop > n ? `<button class="btn" data-ics='${esc(JSON.stringify({ c, s }))}'>Añadir al calendario</button>` : ''}
+        <button class="btn ghost" data-ch="${c}">Ver canal</button>
+      </div>`;
+    openSheet(html);
+  }
+
+  function makeIcs(c, s) {
+    const ch = state.chMap.get(c);
+    let p;
+    for (const d of Object.values(state.days)) { p = (d[c] || []).find(x => x[0] === s); if (p) break; }
+    if (!p) return;
+    const v = view(p);
+    const f = ts => new Date(ts * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const e = t => String(t).replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GuiaTV//ES', 'BEGIN:VEVENT',
+      `UID:${c}-${s}@guiatv`, `DTSTAMP:${f(nowS())}`, `DTSTART:${f(v.start)}`, `DTEND:${f(v.stop)}`,
+      `SUMMARY:${e(v.title)} (${e(ch.n)})`, `LOCATION:${e(ch.n)}`, `DESCRIPTION:${e([v.sub, v.syn].filter(Boolean).join('\n'))}`,
+      'BEGIN:VALARM', 'TRIGGER:-PT10M', 'ACTION:DISPLAY', `DESCRIPTION:${e(v.title)}`, 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `${v.title.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 40) || 'evento'}.ics`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  let toastT;
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg; el.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => (el.hidden = true), 1800);
+  }
+
+  // ---------- Controles ----------
+  function renderDays() {
+    const t = todayIso();
+    const days = state.index.days.filter(d => d >= t);
+    if (!days.includes(state.day)) state.day = days[0] || t;
+    $('#days').innerHTML = days.map(d => `<button class="chip ${d === state.day ? 'on' : ''}" data-day="${d}">${esc(dayLabel(d))}</button>`).join('');
+    $('#days').hidden = state.tab === 'favs' || !!state.q;
+  }
+  function renderCats() {
+    $('#cats').innerHTML = CATS.map(c => `<button class="chip ${c === state.cat ? 'on accent' : ''}" data-cat="${c}">${c}</button>`).join('');
+    $('#cats').hidden = state.tab === 'favs' || !!state.q;
+  }
+  function renderHour() {
+    const sel = $('#hourSel');
+    const isToday = state.day === todayIso();
+    let opts = `<option value="now">${isToday ? 'Ahora' : '21:00'}</option>`;
+    for (let h = 0; h < 24; h++) opts += `<option value="${h}">${pad(h)}:00</option>`;
+    sel.innerHTML = opts;
+    sel.value = state.hour;
+    sel.hidden = state.tab !== 'guia' || !!state.q;
+  }
+
+  function render() {
+    $('#pageTitle').textContent = state.q ? 'Buscar' : TITLES[state.tab];
+    document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
+    renderDays(); renderCats(); renderHour();
+    const run = state.q ? renderSearch : state.tab === 'guia' ? renderGuia : state.tab === 'directo' ? renderDirecto : renderFavs;
+    return run().catch(err => {
+      console.error(err);
+      main.innerHTML = empty('No se pudo cargar la guía', navigator.onLine ? 'Inténtalo de nuevo en un momento.' : 'Sin conexión y sin datos guardados para este día.');
+    });
+  }
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-star],[data-follow],[data-delkw],[data-ics],[data-ev],[data-ch],[data-day],[data-cat],[data-tab],[data-close]');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.star !== undefined) {
+      e.stopPropagation();
+      const id = d.star;
+      favs.ch.has(id) ? favs.ch.delete(id) : favs.ch.add(id);
+      saveFavs();
+      document.querySelectorAll(`[data-star="${CSS.escape(id)}"]`).forEach(s => s.classList.toggle('on', favs.ch.has(id)));
+      toast(favs.ch.has(id) ? 'Añadido a favoritos' : 'Quitado de favoritos');
+      if (state.tab === 'favs' && $('#sheetWrap').hidden) renderFavs();
+      return;
+    }
+    if (d.follow !== undefined) {
+      const f = d.follow, i = favs.kw.findIndex(k => norm(k) === norm(f));
+      if (i >= 0) { favs.kw.splice(i, 1); toast(`Ya no sigues «${f}»`); } else { favs.kw.push(f); toast(`Siguiendo «${f}»`); }
+      saveFavs();
+      const on = i < 0;
+      el.classList.toggle('on', on); el.classList.toggle('accent', on);
+      el.textContent = (on ? '✓ ' : '＋ ') + f;
+      return;
+    }
+    if (d.delkw !== undefined) { favs.kw.splice(+d.delkw, 1); saveFavs(); renderFavs(); return; }
+    if (d.ics) { const o = JSON.parse(d.ics); makeIcs(o.c, o.s); return; }
+    if (d.ev) { const o = JSON.parse(d.ev); openEvent(o.c, o.s); return; }
+    if (d.ch !== undefined) { openChannel(+d.ch); return; }
+    if (d.day) { state.day = d.day; render(); scrollTo({ top: 0 }); return; }
+    if (d.cat) { state.cat = d.cat; render(); scrollTo({ top: 0 }); return; }
+    if (d.tab) {
+      if (state.q) { state.q = ''; $('#q').value = ''; }
+      state.tab = d.tab; render(); scrollTo({ top: 0 }); return;
+    }
+    if (d.close !== undefined) closeSheet();
+  });
+
+  $('#hourSel').addEventListener('change', e => { state.hour = e.target.value; render(); });
+  let qT;
+  $('#q').addEventListener('input', e => {
+    clearTimeout(qT);
+    qT = setTimeout(() => {
+      const v = e.target.value;
+      if (v.trim().length === 1) return;
+      state.q = v.trim() ? v : '';
+      render();
+    }, 250);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+  // Desliza la hoja hacia abajo para cerrarla
+  (() => {
+    const sheet = $('#sheet');
+    let y0 = null, dy = 0;
+    sheet.addEventListener('touchstart', e => { if (sheet.scrollTop <= 0) { y0 = e.touches[0].clientY; dy = 0; } }, { passive: true });
+    sheet.addEventListener('touchmove', e => {
+      if (y0 === null) return;
+      dy = e.touches[0].clientY - y0;
+      if (dy > 0) sheet.style.transform = `translateY(${dy}px)`; else { y0 = null; sheet.style.transform = ''; }
+    }, { passive: true });
+    sheet.addEventListener('touchend', () => {
+      if (y0 !== null && dy > 110) closeSheet();
+      sheet.style.transform = ''; y0 = null;
+    });
+  })();
+
+  // ---------- Arranque ----------
+  async function init() {
+    main.innerHTML = loader();
+    try {
+      state.index = await getJSON('data/index.json?t=' + Math.floor(Date.now() / 6e5));
+    } catch (e) {
+      main.innerHTML = empty('No se pudo cargar la guía', 'Comprueba la conexión.');
+      $('#updated').textContent = '';
+      return;
+    }
+    state.index.channels.forEach(c => state.chMap.set(c.i, c));
+    state.day = todayIso();
+    const up = new Date(state.index.updated);
+    $('#updated').textContent = `Movistar Plus+ y DAZN · act. ${up.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} ${pad(up.getHours())}:${pad(up.getMinutes())}`;
+    render();
+    if (wantWarm || navigator.serviceWorker?.controller) setTimeout(warm, 3000);
+    // Refresca barras de progreso cada minuto
+    setInterval(() => {
+      if (document.hidden || !$('#sheetWrap').hidden || state.q) return;
+      if (state.tab === 'guia' && state.day === todayIso() && state.hour === 'now') renderGuia();
+      if (state.tab === 'directo' && state.day === todayIso()) renderDirecto();
+    }, 60000);
+  }
+
+  // Guarda la guía en la caché del service worker (para usarla sin conexión)
+  let wantWarm = false;
+  function warm() {
+    if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+    if (!state.index) { wantWarm = true; return; }
+    const v = encodeURIComponent(state.index.updated);
+    fetch('data/index.json?t=' + Date.now()).catch(() => {});
+    state.index.days.filter(d => d >= todayIso()).slice(0, 3)
+      .forEach(d => fetch(`data/${d}.json?v=${v}`).catch(() => {}));
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+      // En la primera visita, vuelve a pedir la guía cuando el service worker ya controla la página
+      // para que quede guardada y funcione sin conexión.
+      navigator.serviceWorker.addEventListener('controllerchange', warm);
+    });
+  }
+  init();
+})();

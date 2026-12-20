@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Guía TV · Movistar+ y DAZN</title>
+  <meta name="description" content="Programación completa de Movistar Plus+ y DAZN España, con favoritos.">
+  <meta name="theme-color" content="#0b0d14" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#eef1f7" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Guía TV">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="top glass">
+    <div class="title-row">
+      <div>
+        <h1 id="pageTitle">Guía</h1>
+        <p class="sub" id="updated">Cargando…</p>
+      </div>
+      <select id="hourSel" class="pill glass-btn" aria-label="Hora"></select>
+    </div>
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2-1.4 1.4-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+      <input id="q" type="search" placeholder="Buscar programa, equipo, película…" autocomplete="off" enterkeyhint="search">
+    </label>
+    <div class="chips" id="days" role="tablist" aria-label="Día"></div>
+    <div class="chips" id="cats" aria-label="Categoría"></div>
+  </header>
+
+  <main id="main" aria-live="polite"></main>
+
+  <nav class="tabbar glass" aria-label="Secciones">
+    <button data-tab="guia" class="on">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5l1 2H8l1-2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v10h16V7H4Z"/></svg>
+      <span>Guía</span>
+    </button>
+    <button data-tab="directo">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4l-1.4 1.4a10 10 0 0 1 0-14.2l1.4 1.4Zm11.4 0 1.4-1.4a10 10 0 0 1 0 14.2l-1.4-1.4a8 8 0 0 0 0-11.4ZM9.2 9.2a4 4 0 0 0 0 5.6l-1.4 1.4a6 6 0 0 1 0-8.4l1.4 1.4Zm5.6 0 1.4-1.4a6 6 0 0 1 0 8.4l-1.4-1.4a4 4 0 0 0 0-5.6Z"/></svg>
+      <span>Directos</span>
+    </button>
+    <button data-tab="favs">
+      <svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"/></svg>
+      <span>Favoritos</span>
+    </button>
+  </nav>
+
+  <div class="sheet-wrap" id="sheetWrap" hidden>
+    <div class="scrim" data-close></div>
+    <section class="sheet glass" role="dialog" aria-modal="true" id="sheet">
+      <div class="grabber" data-close></div>
+      <div id="sheetBody"></div>
+    </section>
+  </div>
+
+  <div class="toast glass" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

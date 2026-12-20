@@ -1,0 +1,17 @@
+{
+  "name": "Guía TV · Movistar+ y DAZN",
+  "short_name": "Guía TV",
+  "description": "Programación completa de Movistar Plus+ y DAZN España, con favoritos.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0c13",
+  "theme_color": "#0a0c13",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
