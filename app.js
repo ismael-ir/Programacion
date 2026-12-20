@@ -16,7 +16,7 @@
     mode: 'auto', theme: 'aurora', style: 'glass', radius: 'round', density: 'normal',
     font: 'system', size: 100, bold: false, logos: true, showNext: true, showBar: true, motion: true,
     startTab: 'guia', startCat: 'Todos', platform: 'all', hideEmpty: false, onlyLive: false,
-    refHour: 21, alarm: 10, hidden: []
+    refHour: 21, alarm: 10, hidden: [], favLive: true, favSel: []
   };
   const THEMES = [
     ['aurora', 'Aurora', '#5ac8fa', '#a98bff'], ['oceano', 'Océano', '#34c7ff', '#0a84ff'],
@@ -113,24 +113,30 @@
 
   // Convierte un programa crudo en algo presentable
   // [start, stop, title, genre, meta, synopsis]
+  const ROUND = /(jornada|ronda|grupo|fase|final|semifinal|cuartos|octavos|dieciseisavos|playoff|play-off|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|gp|gran premio|carrera|etapa|partido|semana|week|d[ií]a)/i;
+  const COMPRE = /^(LALIGA|Premier|Liga|NBA|NFL|NHL|MLB|Euroliga|Eurocup|Copa|Champions|Europa League|Conference|Bundesliga|Serie A|Ligue|Mundial|Fórmula|MotoGP|ACB|Supercopa|Primera|Segunda|Saudi|Eredivisie|ATP|WTA|PGA|LIV|DP World|Roland|Wimbledon|US Open|Open)/i;
+  const SPORTY = /deport|f[uú]tbol|balon|baloncesto|tenis|golf|motor|rugby|hockey|ciclismo|f[oó]rmula|motociclismo|nfl|nba|esqu|atletismo|boxeo|snooker|dardos|p[aá]del|voleibol|balonmano|f[uú]tbol americano|mma|lucha/i;
+  const SEASON = /\s+T\d+(\/\d+)?(\s*E\d+)?\s*$|\s+E\d+\s*$/;
+
+  // Convierte un programa crudo en algo presentable
+  // [start, stop, title, genre, meta, synopsis]
   function view(p) {
     let raw = p[2];
     const live = /^DIRECTO\b/i.test(raw);
     raw = raw.replace(/^DIRECTO\s+/i, '');
-    let [left, ...rest] = raw.split(' · ');
-    let right = rest.join(' · ');
-    left = left.replace(/\s+T\d+(\/\d+)?(\s*E\d+)?\s*$/, '').replace(/\s+E\d+\s*$/, '');
+    const resumen = /^(res[uú]menes|resumen|lo mejor|highlights)\b/i.test(raw);
+    const parts = raw.split(' · ').map(x => x.replace(SEASON, '').trim());
+    const left = parts[0], right = parts.slice(1).join(' · ');
     let title = left, sub = right, comp = '';
-    const m = left.match(/^([^:]{2,40}):\s+(.+)$/);
-    if (m && right && /(jornada|ronda|grupo|fase|final|semifinal|cuartos|octavos|diciembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|gp|gran premio|carrera|etapa|partido)/i.test(m[1])) {
-      title = m[2];
-      sub = `${right} · ${m[1]}`;
-      comp = right;
-    } else if (right && /^(LALIGA|Premier|Liga|NBA|NFL|Euroliga|Copa|Champions|Bundesliga|Serie A|Ligue|Mundial|Fórmula|MotoGP|ACB)/i.test(right)) {
-      comp = right;
-    }
-    const teams = title.split(/\s+(?:-|@|vs\.?)\s+/i).filter(t => t.length > 1 && t.length < 40);
-    return { start: p[0], stop: p[1], raw: p[2], title, sub, comp, teams: teams.length === 2 ? teams : [], genre: p[3], meta: p[4], syn: p[5], live };
+    const mL = left.match(/^([^:]{2,40}):\s+(.+)$/), mR = right.match(/^([^:]{2,40}):\s+(.+)$/);
+    if (mL && right && ROUND.test(mL[1])) { title = mL[2]; sub = `${right} · ${mL[1]}`; comp = right; }
+    else if (mR && ROUND.test(mR[1])) { title = mR[2]; sub = `${left} · ${mR[1]}`; comp = left; }
+    else if (right && COMPRE.test(right)) comp = right;
+    comp = comp.replace(/^(res[uú]menes|resumen)\s+/i, '').trim();
+    const sporty = !!comp || SPORTY.test(p[3] || '');
+    let teams = sporty ? title.split(/\s+(?:-|@|vs\.?)\s+/i).map(x => x.trim()).filter(x => x.length > 1 && x.length < 40) : [];
+    if (teams.length !== 2) teams = [];
+    return { start: p[0], stop: p[1], raw: p[2], title, sub, comp, teams, genre: p[3], meta: p[4], syn: p[5], live, resumen, sporty };
   }
 
   // ---------- Datos ----------
@@ -239,6 +245,7 @@
       <div class="time"><b>${hm(v.start)}</b><span>${showDay ? esc(dayLabel(isoDay(new Date(v.start * 1000)))) : hm(v.stop)}</span></div>
       <div class="body">
         ${on ? (v.live ? '<span class="tag live">EN DIRECTO</span>' : '<span class="tag now">AHORA</span>') : ''}
+        ${!v.live && v.sporty && (v.resumen || v.teams.length) ? `<span class="tag rep">${v.resumen ? 'RESUMEN' : 'REPETICIÓN'}</span>` : ''}
         ${g.m && g.m.t ? `<span class="tag fav">${FTYPES[g.m.t].ic} ${esc(g.m.v)}</span>` : ''}
         <div class="p-title">${esc(v.title)}</div>
         <div class="p-sub">${esc(v.sub || v.genre || '')}</div>
@@ -260,21 +267,29 @@
       }
     }
     const groups = groupEvents(items);
-    if (!groups.length) { main.innerHTML = empty('No hay directos', 'Prueba con otro día o categoría.'); return; }
+    if (!groups.some(g => g.v.stop > n)) { main.innerHTML = empty('No quedan directos', 'Prueba con otro día o categoría.'); return; }
     const live = groups.filter(g => g.v.start <= n && n < g.v.stop);
     const later = groups.filter(g => g.v.stop > n && !(g.v.start <= n));
     const past = groups.filter(g => g.v.stop <= n);
     let html = '';
     if (live.length) html += `<div class="section-h">Ahora</div>` + live.map(g => eventCard(g)).join('');
     if (later.length) html += `<div class="section-h">${state.day === todayIso() ? 'Más tarde' : esc(longDay(state.day))}</div>` + later.map(g => eventCard(g)).join('');
-    if (past.length) html += `<div class="section-h">Ya emitidos</div>` + past.map(g => eventCard(g)).join('');
     main.innerHTML = html;
   }
 
   // Devuelve el favorito que coincide con el programa (o null)
+  const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function prepFav(x) {
+    const k = norm(x.v);
+    return { ...x, k, re: new RegExp('(^|[^a-z0-9ñ])' + reEsc(k) + '($|[^a-z0-9ñ])') };
+  }
   function matchFav(v, list) {
-    const hay = norm(v.raw);
-    return list.find(x => hay.includes(x.k)) || null;
+    const raw = norm(v.raw), teams = v.teams.map(norm), comp = norm(v.comp);
+    return list.find(x => {
+      if (x.t === 'equipo' || x.t === 'jugador') return teams.length ? teams.some(t => x.re.test(t)) : x.re.test(raw);
+      if (x.t === 'competicion') return x.re.test(comp) || x.re.test(raw);
+      return raw.includes(x.k);
+    }) || null;
   }
 
   // ---- Búsqueda: coincide con cualquier letra, en cualquier orden, y tolera erratas ----
@@ -338,7 +353,7 @@
     return html;
   }
 
-  let favAddType = 'equipo', favFilter = 'todo';
+  let favAddType = 'equipo';
 
   async function renderFavs() {
     const t = nowS();
@@ -363,33 +378,36 @@
     }
     html += `<button class="mini add" data-act="pickChannels"><span class="plus">＋</span><div class="p-title">Añadir canal</div></button></div>`;
 
-    // Lo que sigues, por tipo
+    // Lo que sigues: toca para filtrar, × para quitar
+    const sel = new Set(settings.favSel.filter(k => favs.items.some(x => norm(x.v) === k)));
     if (favs.items.length) {
-      html += `<div class="section-h">Lo que sigues</div><div class="group fav-groups">`;
+      html += `<div class="section-h">Lo que sigues <span class="hint">· toca para filtrar</span></div><div class="group fav-groups">`;
       for (const [k, o] of Object.entries(FTYPES)) {
         const list = favs.items.map((x, i) => ({ ...x, i })).filter(x => x.t === k);
         if (!list.length) continue;
-        html += `<div class="block"><span class="lbl">${o.ic} ${o.n}</span><div class="kws">${list.map(x =>
-          `<span class="kw">${esc(x.v)}<button data-delfav="${x.i}" aria-label="Quitar">×</button></span>`).join('')}</div></div>`;
+        html += `<div class="block"><span class="lbl">${o.ic} ${o.n}</span><div class="kws">${list.map(x => {
+          const on = sel.has(norm(x.v));
+          return `<span class="kw pick ${on ? 'on' : ''}" data-fsel="${esc(norm(x.v))}">${on ? '✓ ' : ''}${esc(x.v)}<button data-delfav="${x.i}" aria-label="Quitar">×</button></span>`; }).join('')}</div></div>`;
       }
       html += `</div>`;
     }
 
     if (!favs.items.length) {
-      main.innerHTML = html + (favChs.length ? '' : empty('Aún no tienes favoritos', 'Añade un equipo, jugador, competición o programa arriba, o toca la ⭐ de un canal.'));
+      main.innerHTML = html + (favChs.length ? '' : empty('Aún no tienes favoritos', 'Busca arriba un equipo, jugador, competición o canal y añádelo, o escríbelo aquí.'));
       bindKwForm();
       return;
     }
-    const types = [...new Set(favs.items.map(x => x.t))];
-    if (favFilter !== 'todo' && !types.includes(favFilter)) favFilter = 'todo';
-    const filt = types.length > 1 ? `<div class="chips" style="margin:0 0 6px">${[['todo', 'Todo'], ...types.map(k => [k, FTYPES[k].ic + ' ' + FTYPES[k].n])].map(([k, l]) =>
-      `<button class="chip ${favFilter === k ? 'on accent' : ''}" data-ffilter="${k}">${esc(l)}</button>`).join('')}</div>` : '';
-    main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + filt + loader();
+    const bar = `<div class="chips" style="margin:0 0 6px">
+      <button class="chip ${settings.favLive ? 'on live-chip' : ''}" data-favlive="1">🔴 Solo en directo</button>
+      ${sel.size ? `<button class="chip" data-fselclear="1">✕ Quitar filtro (${sel.size})</button>` : ''}</div>`;
+    const head = `<div class="section-h">${sel.size ? 'Emisiones de lo seleccionado' : 'Próximas emisiones'}</div>` + bar;
+    main.innerHTML = html + head + loader();
     bindKwForm();
-    const list = favs.items.filter(x => favFilter === 'todo' || x.t === favFilter).map(x => ({ ...x, k: norm(x.v) }));
-    const groups = await upcoming(v => matchFav(v, list), 200);
+    const list = favs.items.filter(x => !sel.size || sel.has(norm(x.v))).map(prepFav);
+    const groups = await upcoming((v, ch) => (!settings.favLive || v.live) && matchFav(v, list), 200);
     if (state.tab !== 'favs' || state.q) return;
-    main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + filt + (groups.length ? byDay(groups) : empty('Nada programado', 'No hay emisiones en los próximos días.'));
+    main.innerHTML = html + head + (groups.length ? byDay(groups) : empty(settings.favLive ? 'Ningún directo próximo' : 'Nada programado',
+      settings.favLive ? 'Quita «Solo en directo» para ver también repeticiones y resúmenes.' : 'No hay emisiones en los próximos días.'));
     bindKwForm();
   }
 
@@ -417,54 +435,94 @@
   }
 
   // Índice de búsqueda (se construye una vez con todos los días cargados)
-  let searchIdx = null;
+  let searchIdx = null, searchLive = false;
+  const cleanHay = x => norm(x).replace(/[^a-z0-9ñ+ ]/g, ' ').replace(/\s+/g, ' ').trim();
   async function getSearchIdx() {
     await loadAll();
-    if (searchIdx && searchIdx.key === Object.keys(state.days).length + settings.platform + settings.hidden.length) return searchIdx.rows;
-    const rows = [];
+    const key = Object.keys(state.days).length + settings.platform + settings.hidden.length;
+    if (searchIdx && searchIdx.key === key) return searchIdx;
+    const rows = [], ents = new Map();
     const n = nowS();
+    const addEnt = (name, t, live) => {
+      name = name.replace(/\s+/g, ' ').trim();
+      if (name.length < 2 || name.length > 45 || /^\d/.test(name) || name.includes(':')) return;
+      const k = t + '|' + norm(name);
+      const e = ents.get(k) || { name, t, n: 0, live: 0, hay: cleanHay(name) };
+      e.n++; if (live) e.live++;
+      ents.set(k, e);
+    };
     for (const day of state.index.days) {
       if (day < todayIso() || !state.days[day]) continue;
       for (const ch of visibleChannels()) {
         for (const p of state.days[day][ch.i] || []) {
           if (p[1] <= n) continue;
           if (isoDay(new Date(p[0] * 1000)) !== day && p[0] > n) continue;
-          const hay = norm(`${p[2]} ${p[3]} ${ch.n}`).replace(/[^a-z0-9ñ+ ]/g, ' ').replace(/\s+/g, ' ');
-          rows.push({ p, ch, hay, words: hay.split(' ') });
+          const v = view(p);
+          const hay = cleanHay(`${p[2]} ${p[3]} ${ch.n}`);
+          rows.push({ p, v, ch, hay, words: hay.split(' ') });
+          if (v.sporty) {
+            const indiv = INDIVIDUAL.test(`${v.genre} ${v.sub}`);
+            v.teams.forEach(t => addEnt(t, indiv ? 'jugador' : 'equipo', v.live));
+            if (v.comp) addEnt(v.comp, 'competicion', v.live);
+          }
         }
       }
     }
-    searchIdx = { key: Object.keys(state.days).length + settings.platform + settings.hidden.length, rows };
-    return rows;
+    searchIdx = { key, rows, ents: [...ents.values()] };
+    return searchIdx;
   }
+
+  const favBtn = (name, t) => {
+    const i = findFav(name), on = i >= 0;
+    return `<button class="fav-btn ${on ? 'on' : ''}" data-addfav="${esc(name)}" data-ftype="${t}" aria-label="Seguir">${on ? '✓' : '＋'}</button>`;
+  };
 
   async function renderSearch() {
     const raw = state.q.trim();
-    const q = norm(raw).replace(/[^a-z0-9ñ+ ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const q = cleanHay(raw);
     if (!q) return;
     if (!searchIdx) main.innerHTML = loader();
-    const rows = await getSearchIdx();
+    const idx = await getSearchIdx();
     if (state.q.trim() !== raw) return; // cambió mientras cargaba
     const toks = q.split(' ');
+
+    // Equipos, jugadores y competiciones que coinciden
+    const entHits = [];
+    for (const e of idx.ents) {
+      const sc = scoreSearch(q, toks, e.hay, e.hay.split(' '));
+      if (sc) entHits.push({ e, sc });
+    }
+    const bestE = entHits.length ? Math.max(...entHits.map(h => h.sc)) : 0;
+    const strong = entHits.filter(h => h.sc >= 2);
+    const ents = (strong.length >= 10 || (strong.length && q.length < 5) ? strong : entHits.filter(h => h.sc >= 1.5 || q.length >= 5)).sort((a, b) => b.sc - a.sc || b.e.n - a.e.n);
+    // Canales
+    const chs = visibleChannels().map(c => ({ c, sc: scoreSearch(q, toks, cleanHay(c.n), cleanHay(c.n).split(' ')) })).filter(x => x.sc).sort((a, b) => b.sc - a.sc).slice(0, 15);
+
+    // Emisiones
     const hits = [];
-    for (const r of rows) {
+    for (const r of idx.rows) {
+      if (searchLive && !r.v.live) continue;
       const sc = scoreSearch(q, toks, r.hay, r.words);
       if (sc) hits.push({ sc, r });
     }
     const best = hits.length ? Math.max(...hits.map(h => h.sc)) : 0;
-    // Si hay coincidencias buenas, no mostramos las aproximadas
     const keep = hits.filter(h => best >= 2 ? h.sc >= 2 : true);
     keep.sort((a, b) => a.r.p[0] - b.r.p[0]);
-    const groups = groupEvents(keep.slice(0, 600).map(h => ({ v: view(h.r.p), ch: h.r.ch }))).slice(0, 200);
+    const groups = groupEvents(keep.slice(0, 600).map(h => ({ v: h.r.v, ch: h.r.ch }))).slice(0, 200);
 
-    // Canales que coinciden
-    const chs = visibleChannels().filter(c => { const h = norm(c.n); return h.includes(q) || (q.length >= 3 && subseq(q.replace(/ /g, ''), h.replace(/ /g, ''))); }).slice(0, 12);
-    const already = findFav(raw) >= 0;
-    let html = `<div class="follow-q glass"><span class="lbl">Seguir «${esc(raw)}» como</span><div class="chips">${Object.entries(FTYPES).map(([k, o]) =>
-      `<button class="chip ${already && favs.items[findFav(raw)].t === k ? 'on accent' : ''}" data-followq="${k}">${o.ic} ${o.one}</button>`).join('')}</div></div>`;
-    if (chs.length) html += `<div class="section-h">Canales</div><div class="group" style="padding:0 10px">${chs.map(ch =>
-      `<div class="ch-toggle" data-ch="${ch.i}">${logo(ch)}<span class="lbl">${esc(ch.n)}</span>${starBtn(ch)}</div>`).join('')}</div>`;
-    html += groups.length ? byDay(groups) : empty('Sin resultados', `No hay nada parecido a «${raw}» en los próximos días.`);
+    let html = '';
+    const section = (k, list) => {
+      if (!list.length) return '';
+      const o = FTYPES[k], show = list.slice(0, 8), more = list.slice(8, 40);
+      const row = h => `<div class="ent"><span class="ic">${o.ic}</span><span class="lbl">${esc(h.e.name)}<small>${h.e.n} ${h.e.n === 1 ? 'emisión' : 'emisiones'}${h.e.live ? ` · ${h.e.live} en directo` : ''}</small></span>${favBtn(h.e.name, k)}</div>`;
+      return `<div class="section-h">${o.ic} ${o.n}</div><div class="group">${show.map(row).join('')}${more.length ? `<details class="more"><summary>Ver ${more.length} más</summary>${more.map(row).join('')}</details>` : ''}</div>`;
+    };
+    for (const k of ['equipo', 'jugador', 'competicion']) html += section(k, ents.filter(h => h.e.t === k));
+    if (chs.length) html += `<div class="section-h">📡 Canales</div><div class="group">${chs.map(({ c }) =>
+      `<div class="ent" data-ch="${c.i}">${logo(c, 'sm')}<span class="lbl">${esc(c.n)}<small>${c.pl === 'DAZN' ? 'DAZN' : 'Movistar Plus+'} · ${esc(c.c)}</small></span>${starBtn(c)}</div>`).join('')}</div>`;
+    html += `<div class="section-h">📺 Seguir «${esc(raw)}» como programa <span style="float:right">${favBtn(raw, 'programa')}</span></div>`;
+    html += `<div class="section-h">Emisiones</div><div class="chips" style="margin:0 0 6px"><button class="chip ${searchLive ? 'on live-chip' : ''}" data-searchlive="1">🔴 Solo en directo</button></div>`;
+    html += groups.length ? byDay(groups) : empty('Sin emisiones', searchLive ? `No hay directos con «${raw}». Quita el filtro para ver todo.` : `No hay nada parecido a «${raw}» en los próximos días.`);
     main.innerHTML = html;
   }
 
@@ -738,12 +796,28 @@
     }
     const aEl = e.target.closest('[data-act],[data-open]');
     if (aEl) { aEl.dataset.open === 'channels' ? openChannelManager() : doAction(aEl.dataset.act); return; }
-    const fEl = e.target.closest('[data-ftype]:not([data-follow]),[data-ffilter],[data-followq],[data-chfav],[data-followother],[data-delfav],#qClear');
+    const nEl = e.target.closest('[data-addfav],[data-fsel],[data-favlive],[data-fselclear],[data-searchlive]');
+    if (nEl && !e.target.closest('[data-delfav]')) {
+      const d = nEl.dataset;
+      if (d.addfav !== undefined) {
+        const on = toggleFav(d.addfav, d.ftype);
+        nEl.classList.toggle('on', on); nEl.textContent = on ? '✓' : '＋';
+        return;
+      }
+      if (d.fsel) {
+        const set = new Set(settings.favSel);
+        set.has(d.fsel) ? set.delete(d.fsel) : set.add(d.fsel);
+        settings.favSel = [...set]; saveSettings(); renderFavs(); return;
+      }
+      if (d.fselclear) { settings.favSel = []; saveSettings(); renderFavs(); return; }
+      if (d.favlive) { settings.favLive = !settings.favLive; saveSettings(); renderFavs(); return; }
+      if (d.searchlive) { searchLive = !searchLive; renderSearch(); return; }
+    }
+    const fEl = e.target.closest('[data-ftype]:not([data-follow]):not([data-addfav]),[data-followq],[data-chfav],[data-followother],[data-delfav],#qClear');
     if (fEl) {
       const d = fEl.dataset;
       if (fEl.id === 'qClear') { clearSearch(); return; }
       if (d.ftype) { favAddType = d.ftype; renderFavs().then(() => $('#kwIn')?.focus()); return; }
-      if (d.ffilter) { favFilter = d.ffilter; renderFavs(); return; }
       if (d.delfav !== undefined) { const it = favs.items[+d.delfav]; favs.items.splice(+d.delfav, 1); saveFavs(); toast(`Ya no sigues «${it.v}»`); renderFavs(); return; }
       if (d.followq) {
         const raw = state.q.trim(), i = findFav(raw);
