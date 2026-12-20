@@ -860,6 +860,55 @@
     });
   })();
 
+  // ---------- Teclado (iPhone): que el campo donde escribes siempre se vea ----------
+  (() => {
+    const root = document.documentElement, body = document.body, vv = window.visualViewport;
+    const isField = el => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|email|url|tel|number|password)$/.test(el.type)));
+    let outT;
+    function update() {
+      const h = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0;
+      const kb = Math.max(0, innerHeight - h - top);
+      root.style.setProperty('--vvh', h + 'px');
+      root.style.setProperty('--vvtop', top + 'px');
+      root.style.setProperty('--kb', kb + 'px');
+    }
+    function ensureVisible(el) {
+      if (!isField(el) || el.id === 'q' || document.activeElement !== el) return;
+      update();
+      const sheet = el.closest('.sheet');
+      if (sheet) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+      const h = vv ? vv.height : innerHeight, top = vv ? vv.offsetTop : 0;
+      const r = el.getBoundingClientRect();
+      const visTop = top + 12, visBottom = top + h - 12;
+      if (r.top < visTop || r.bottom > visBottom) {
+        scrollBy({ top: r.top - (top + Math.max(16, (h - r.height) / 3)), behavior: 'smooth' });
+      }
+    }
+    document.addEventListener('focusin', e => {
+      if (!isField(e.target)) return;
+      clearTimeout(outT);
+      body.classList.add('typing');
+      body.classList.toggle('typing-q', e.target.id === 'q');
+      update();
+      // el teclado tarda un poco en abrirse
+      setTimeout(() => ensureVisible(e.target), 320);
+      setTimeout(() => ensureVisible(e.target), 650);
+    });
+    document.addEventListener('focusout', () => {
+      clearTimeout(outT);
+      outT = setTimeout(() => {
+        if (isField(document.activeElement)) return;
+        body.classList.remove('typing', 'typing-q');
+        update();
+      }, 120);
+    });
+    if (vv) {
+      vv.addEventListener('resize', () => { update(); ensureVisible(document.activeElement); });
+      vv.addEventListener('scroll', update);
+    }
+    update();
+  })();
+
   // ---------- Arranque ----------
   async function init() {
     main.innerHTML = loader();
