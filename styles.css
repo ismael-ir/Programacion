@@ -140,6 +140,18 @@ h1 { margin: 0; font-size: calc(30px * var(--fs)); font-weight: 800; letter-spac
 .search svg { width: 18px; height: 18px; opacity: .55; flex: none; }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 16px; min-width: 0; }
 .search input::placeholder { color: var(--faint); }
+.search input::-webkit-search-cancel-button, .search input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+.q-clear { flex: none; border: 0; background: transparent; padding: 0; width: 26px; height: 26px; display: grid; place-items: center; color: var(--muted); margin: -4px -4px -4px 0; }
+.q-clear[hidden] { display: none; }
+.q-clear svg { width: 20px; height: 20px; opacity: .8; }
+.follow-q { padding: 12px 12px 8px; border-radius: var(--r); margin-bottom: 4px; }
+.follow-q .lbl { display: block; font-size: calc(13px * var(--fs)); color: var(--muted); margin: 0 2px 8px; }
+.tag.fav { display: inline-block; margin-bottom: 3px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); font-weight: 700; }
+.mini.add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-style: dashed; color: var(--muted); }
+.mini.add .plus { font-size: 28px; line-height: 1; color: var(--accent); }
+.fav-groups .block .lbl { font-weight: 650; }
+.ch-toggle[hidden] { display: none; }
+.ch-toggle[data-ch] { cursor: pointer; }
 
 .chips[hidden] { display: none; }
 .chips { display: flex; gap: 7px; overflow-x: auto; padding: 3px 2px 5px; scrollbar-width: none; }
@@ -377,3 +389,6 @@ main { padding: 12px 12px calc(var(--safe-b) + 100px); max-width: 760px; margin:
 [data-motion="0"] *, [data-motion="0"] *::before, [data-motion="0"] *::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media (min-width: 700px) { h1 { font-size: calc(34px * var(--fs)); } }
+
+.seg.types button { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: calc(12px * var(--fs)); padding: 7px 2px; }
+.seg.types .ic { font-size: 18px; line-height: 1.1; }

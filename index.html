@@ -45,7 +45,10 @@
     </div>
     <label class="search" id="searchBox">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2-1.4 1.4-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
-      <input id="q" type="search" placeholder="Buscar programa, equipo, película…" autocomplete="off" enterkeyhint="search">
+      <input id="q" type="search" placeholder="Buscar equipo, jugador, canal, película…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <button type="button" class="q-clear" id="qClear" aria-label="Borrar búsqueda" hidden>
+        <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm-3.3 5.3-1.4 1.4 3.3 3.3-3.3 3.3 1.4 1.4 3.3-3.3 3.3 3.3 1.4-1.4-3.3-3.3 3.3-3.3-1.4-1.4-3.3 3.3-3.3-3.3Z"/></svg>
+      </button>
     </label>
     <div class="chips" id="days" role="tablist" aria-label="Día"></div>
     <div class="chips" id="cats" aria-label="Categoría"></div>

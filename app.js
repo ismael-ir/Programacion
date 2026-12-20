@@ -10,7 +10,6 @@
 
   // ---------- Estado ----------
   const state = { index: null, chMap: new Map(), days: {}, tab: 'guia', day: null, cat: 'Todos', hour: 'now', q: '' };
-  const favs = loadFavs();
 
   // ---------- Ajustes ----------
   const DEFAULTS = {
@@ -58,15 +57,36 @@
   darkMQ.addEventListener?.('change', () => settings.mode === 'auto' && applySettings());
   applySettings();
 
+  // Favoritos: canales (ids) y seguimientos con tipo
+  const FTYPES = {
+    equipo: { n: 'Equipos', one: 'Equipo', ic: '⚽' },
+    jugador: { n: 'Jugadores', one: 'Jugador', ic: '👤' },
+    competicion: { n: 'Competiciones', one: 'Competición', ic: '🏆' },
+    programa: { n: 'Programas y series', one: 'Programa', ic: '📺' }
+  };
+  function cleanItems(list) {
+    return (list || []).map(x => typeof x === 'string' ? { t: 'programa', v: x } : x)
+      .filter(x => x && x.v && FTYPES[x.t]);
+  }
   function loadFavs() {
     try {
       const f = JSON.parse(localStorage.getItem('gtv.favs') || '{}');
-      return { ch: new Set(f.ch || []), kw: f.kw || [] };
-    } catch { return { ch: new Set(), kw: [] }; }
+      return { ch: new Set(f.ch || []), items: cleanItems(f.items || f.kw) };
+    } catch { return { ch: new Set(), items: [] }; }
   }
   function saveFavs() {
-    try { localStorage.setItem('gtv.favs', JSON.stringify({ ch: [...favs.ch], kw: favs.kw })); } catch {}
+    try { localStorage.setItem('gtv.favs', JSON.stringify({ ch: [...favs.ch], items: favs.items })); } catch {}
   }
+  const findFav = v => favs.items.findIndex(x => norm(x.v) === norm(v));
+  function toggleFav(v, t) {
+    const i = findFav(v);
+    if (i >= 0) { favs.items.splice(i, 1); toast(`Ya no sigues «${v}»`); }
+    else { favs.items.push({ t, v }); toast(`${FTYPES[t].ic} Siguiendo «${v}»`); }
+    saveFavs();
+    return i < 0;
+  }
+  const INDIVIDUAL = /tenis|golf|snooker|boxeo|mma|lucha|p[aá]del|atletismo|ciclismo|esqu[ií]|nataci[oó]n|dardos|ajedrez|motociclismo|f[oó]rmula/i;
+  const favs = loadFavs();
 
   // ---------- Utilidades ----------
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -200,9 +220,9 @@
   // Agrupa eventos con el mismo título y hora emitidos en varios canales
   function groupEvents(items) {
     const map = new Map();
-    for (const { v, ch } of items) {
+    for (const { v, ch, m } of items) {
       const k = v.start + '|' + norm(v.title);
-      if (!map.has(k)) map.set(k, { v, chs: [] });
+      if (!map.has(k)) map.set(k, { v, chs: [], m });
       const g = map.get(k);
       if (!g.chs.includes(ch)) g.chs.push(ch);
     }
@@ -219,6 +239,7 @@
       <div class="time"><b>${hm(v.start)}</b><span>${showDay ? esc(dayLabel(isoDay(new Date(v.start * 1000)))) : hm(v.stop)}</span></div>
       <div class="body">
         ${on ? (v.live ? '<span class="tag live">EN DIRECTO</span>' : '<span class="tag now">AHORA</span>') : ''}
+        ${g.m && g.m.t ? `<span class="tag fav">${FTYPES[g.m.t].ic} ${esc(g.m.v)}</span>` : ''}
         <div class="p-title">${esc(v.title)}</div>
         <div class="p-sub">${esc(v.sub || v.genre || '')}</div>
         <div class="chs">${chHtml}</div>
@@ -250,9 +271,41 @@
     main.innerHTML = html;
   }
 
-  function matchKw(v, kws) {
+  // Devuelve el favorito que coincide con el programa (o null)
+  function matchFav(v, list) {
     const hay = norm(v.raw);
-    return kws.some(k => hay.includes(k));
+    return list.find(x => hay.includes(x.k)) || null;
+  }
+
+  // ---- Búsqueda: coincide con cualquier letra, en cualquier orden, y tolera erratas ----
+  function lev1(a, b) { // ¿distancia de edición <= 1?
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, d = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++d > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return d + (a.length - i) + (b.length - j) <= 1;
+  }
+  function subseq(q, hay) { // letras de q en orden y cerca unas de otras dentro de hay
+    const maxSpan = q.length * 2 + 2;
+    for (let s0 = hay.indexOf(q[0]); s0 >= 0; s0 = hay.indexOf(q[0], s0 + 1)) {
+      let i = 1, j = s0 + 1;
+      for (; j < hay.length && i < q.length && j - s0 < maxSpan; j++) if (hay[j] === q[i]) i++;
+      if (i === q.length) return true;
+    }
+    return false;
+  }
+  // Puntuación: 3 frase exacta, 2 todas las palabras, 1 aproximada, 0 nada
+  function scoreSearch(q, toks, hay, words) {
+    if (hay.includes(q)) return hay.startsWith(q) || hay.includes(' ' + q) ? 3.5 : 3;
+    if (toks.length > 1 && toks.every(t => hay.includes(t))) return 2;
+    const fuzzyTok = t => hay.includes(t) || (t.length >= 4 && words.some(w => lev1(t, w.slice(0, t.length)) || lev1(t, w)));
+    if (toks.every(fuzzyTok)) return 1.5;
+    const compact = q.replace(/\s+/g, '');
+    if (compact.length >= 3 && subseq(compact, hay.replace(/\s+/g, ''))) return 1;
+    return 0;
   }
 
   async function upcoming(filterFn, limit) {
@@ -267,7 +320,8 @@
           if (p[1] <= n) continue;
           if (isoDay(new Date(p[0] * 1000)) !== day && p[0] > n) continue; // evita duplicados entre días
           const v = view(p);
-          if (filterFn(v, ch)) items.push({ v, ch });
+          const m = filterFn(v, ch);
+          if (m) items.push({ v, ch, m });
         }
       }
     }
@@ -284,39 +338,59 @@
     return html;
   }
 
+  let favAddType = 'equipo', favFilter = 'todo';
+
   async function renderFavs() {
     const t = nowS();
     const today = todayIso();
+    const typeSeg = Object.entries(FTYPES).map(([k, o]) =>
+      `<button type="button" class="${favAddType === k ? 'on' : ''}" data-ftype="${k}"><span class="ic">${o.ic}</span>${o.one}</button>`).join('');
     let html = `<div class="kw-box glass">
-      <p>Sigue equipos, competiciones, series o lo que quieras. Te mostramos cuándo y dónde lo echan.</p>
-      <form class="kw-add" id="kwForm"><input id="kwIn" placeholder="Ej: Real Madrid, Fórmula 1, NBA…" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
-      <div class="kws">${favs.kw.map((k, i) => `<span class="kw">${esc(k)}<button data-delkw="${i}" aria-label="Quitar">×</button></span>`).join('')}</div>
+      <p>Sigue equipos, jugadores, competiciones o programas y te decimos cuándo y dónde lo echan.</p>
+      <div class="seg types" style="margin-bottom:10px">${typeSeg}</div>
+      <form class="kw-add" id="kwForm"><input id="kwIn" placeholder="${esc({ equipo: 'Ej: Real Madrid, Lakers…', jugador: 'Ej: Alcaraz, Lamine Yamal…', competicion: 'Ej: Champions, NBA, Fórmula 1…', programa: 'Ej: El Hormiguero, La Resistencia…' }[favAddType])}" autocomplete="off" enterkeyhint="done"><button class="btn">Añadir</button></form>
     </div>`;
+
+    // Canales favoritos
     const favChs = state.index.channels.filter(c => favs.ch.has(c.id));
-    if (favChs.length) {
-      const progs = await loadDay(today);
-      html += `<div class="section-h">Tus canales ahora</div><div class="fav-row">`;
-      for (const ch of favChs) {
-        const list = progs[ch.i];
-        const i = findAt(list, t);
-        const v = i >= 0 ? view(list[i]) : null;
-        html += `<button class="mini" data-ch="${ch.i}">${logo(ch)}<div class="ch-name">${esc(ch.n)}</div><div class="p-title">${v ? esc(v.title) : '—'}</div>${v ? `<div class="p-sub">hasta ${hm(v.stop)}</div>` : ''}</button>`;
+    const progs = await loadDay(today);
+    html += `<div class="section-h">Canales favoritos</div><div class="fav-row">`;
+    for (const ch of favChs) {
+      const list = progs[ch.i];
+      const i = findAt(list, t);
+      const v = i >= 0 ? view(list[i]) : null;
+      html += `<button class="mini" data-ch="${ch.i}">${logo(ch)}<div class="ch-name">${esc(ch.n)}</div><div class="p-title">${v ? esc(v.title) : '—'}</div>${v ? `<div class="p-sub">hasta ${hm(v.stop)}</div>` : ''}</button>`;
+    }
+    html += `<button class="mini add" data-act="pickChannels"><span class="plus">＋</span><div class="p-title">Añadir canal</div></button></div>`;
+
+    // Lo que sigues, por tipo
+    if (favs.items.length) {
+      html += `<div class="section-h">Lo que sigues</div><div class="group fav-groups">`;
+      for (const [k, o] of Object.entries(FTYPES)) {
+        const list = favs.items.map((x, i) => ({ ...x, i })).filter(x => x.t === k);
+        if (!list.length) continue;
+        html += `<div class="block"><span class="lbl">${o.ic} ${o.n}</span><div class="kws">${list.map(x =>
+          `<span class="kw">${esc(x.v)}<button data-delfav="${x.i}" aria-label="Quitar">×</button></span>`).join('')}</div></div>`;
       }
       html += `</div>`;
     }
-    if (!favs.kw.length && !favChs.length) {
-      main.innerHTML = html + empty('Aún no tienes favoritos', 'Toca la ⭐ de un canal o añade un equipo arriba.');
+
+    if (!favs.items.length) {
+      main.innerHTML = html + (favChs.length ? '' : empty('Aún no tienes favoritos', 'Añade un equipo, jugador, competición o programa arriba, o toca la ⭐ de un canal.'));
       bindKwForm();
       return;
     }
-    main.innerHTML = html + (favs.kw.length ? loader() : '');
+    const types = [...new Set(favs.items.map(x => x.t))];
+    if (favFilter !== 'todo' && !types.includes(favFilter)) favFilter = 'todo';
+    const filt = types.length > 1 ? `<div class="chips" style="margin:0 0 6px">${[['todo', 'Todo'], ...types.map(k => [k, FTYPES[k].ic + ' ' + FTYPES[k].n])].map(([k, l]) =>
+      `<button class="chip ${favFilter === k ? 'on accent' : ''}" data-ffilter="${k}">${esc(l)}</button>`).join('')}</div>` : '';
+    main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + filt + loader();
     bindKwForm();
-    if (favs.kw.length) {
-      const kws = favs.kw.map(norm);
-      const groups = await upcoming(v => matchKw(v, kws), 150);
-      main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + (groups.length ? byDay(groups) : empty('Nada programado', 'No hay emisiones en los próximos días.'));
-      bindKwForm();
-    }
+    const list = favs.items.filter(x => favFilter === 'todo' || x.t === favFilter).map(x => ({ ...x, k: norm(x.v) }));
+    const groups = await upcoming(v => matchFav(v, list), 200);
+    if (state.tab !== 'favs' || state.q) return;
+    main.innerHTML = html + `<div class="section-h">Próximas emisiones</div>` + filt + (groups.length ? byDay(groups) : empty('Nada programado', 'No hay emisiones en los próximos días.'));
+    bindKwForm();
   }
 
   function bindKwForm() {
@@ -325,20 +399,73 @@
     f.onsubmit = e => {
       e.preventDefault();
       const v = $('#kwIn').value.trim();
-      if (v) addKw(v);
+      if (!v) return;
+      if (findFav(v) < 0) toggleFav(v, favAddType); else toast(`Ya sigues «${v}»`);
+      renderFavs();
     };
   }
-  function addKw(v) {
-    if (!favs.kw.some(k => norm(k) === norm(v))) { favs.kw.push(v); saveFavs(); toast(`Siguiendo «${v}»`); }
-    if (state.tab === 'favs') renderFavs();
+
+  function openChannelPicker() {
+    const row = ch => `<div class="ch-toggle" data-pick="${esc(ch.n.toLowerCase())}">${logo(ch)}<span class="lbl">${esc(ch.n)}${ch.pl === 'DAZN' ? ' <span class="tag dazn">DAZN</span>' : ''}</span>${starBtn(ch)}</div>`;
+    openSheet(`<div class="sh-head"><div class="body"><h2>Canales favoritos</h2><div class="sub">Toca la ⭐ de los que quieras</div></div></div>
+      <label class="search" style="margin-top:0"><input id="pickQ" type="search" placeholder="Buscar canal…" autocomplete="off"></label>
+      <div class="group" style="padding:0 10px">${visibleChannels().map(row).join('')}</div>`);
+    $('#pickQ').addEventListener('input', e => {
+      const q = norm(e.target.value);
+      document.querySelectorAll('[data-pick]').forEach(r => (r.hidden = q && !norm(r.dataset.pick).includes(q)));
+    });
+  }
+
+  // Índice de búsqueda (se construye una vez con todos los días cargados)
+  let searchIdx = null;
+  async function getSearchIdx() {
+    await loadAll();
+    if (searchIdx && searchIdx.key === Object.keys(state.days).length + settings.platform + settings.hidden.length) return searchIdx.rows;
+    const rows = [];
+    const n = nowS();
+    for (const day of state.index.days) {
+      if (day < todayIso() || !state.days[day]) continue;
+      for (const ch of visibleChannels()) {
+        for (const p of state.days[day][ch.i] || []) {
+          if (p[1] <= n) continue;
+          if (isoDay(new Date(p[0] * 1000)) !== day && p[0] > n) continue;
+          const hay = norm(`${p[2]} ${p[3]} ${ch.n}`).replace(/[^a-z0-9ñ+ ]/g, ' ').replace(/\s+/g, ' ');
+          rows.push({ p, ch, hay, words: hay.split(' ') });
+        }
+      }
+    }
+    searchIdx = { key: Object.keys(state.days).length + settings.platform + settings.hidden.length, rows };
+    return rows;
   }
 
   async function renderSearch() {
-    const q = norm(state.q.trim());
-    main.innerHTML = loader();
-    const groups = await upcoming(v => norm(v.raw).includes(q), 200);
-    if (norm(state.q.trim()) !== q) return; // la búsqueda cambió mientras cargaba
-    main.innerHTML = groups.length ? byDay(groups) : empty('Sin resultados', `No hay nada con «${state.q.trim()}» en los próximos días.`);
+    const raw = state.q.trim();
+    const q = norm(raw).replace(/[^a-z0-9ñ+ ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return;
+    if (!searchIdx) main.innerHTML = loader();
+    const rows = await getSearchIdx();
+    if (state.q.trim() !== raw) return; // cambió mientras cargaba
+    const toks = q.split(' ');
+    const hits = [];
+    for (const r of rows) {
+      const sc = scoreSearch(q, toks, r.hay, r.words);
+      if (sc) hits.push({ sc, r });
+    }
+    const best = hits.length ? Math.max(...hits.map(h => h.sc)) : 0;
+    // Si hay coincidencias buenas, no mostramos las aproximadas
+    const keep = hits.filter(h => best >= 2 ? h.sc >= 2 : true);
+    keep.sort((a, b) => a.r.p[0] - b.r.p[0]);
+    const groups = groupEvents(keep.slice(0, 600).map(h => ({ v: view(h.r.p), ch: h.r.ch }))).slice(0, 200);
+
+    // Canales que coinciden
+    const chs = visibleChannels().filter(c => { const h = norm(c.n); return h.includes(q) || (q.length >= 3 && subseq(q.replace(/ /g, ''), h.replace(/ /g, ''))); }).slice(0, 12);
+    const already = findFav(raw) >= 0;
+    let html = `<div class="follow-q glass"><span class="lbl">Seguir «${esc(raw)}» como</span><div class="chips">${Object.entries(FTYPES).map(([k, o]) =>
+      `<button class="chip ${already && favs.items[findFav(raw)].t === k ? 'on accent' : ''}" data-followq="${k}">${o.ic} ${o.one}</button>`).join('')}</div></div>`;
+    if (chs.length) html += `<div class="section-h">Canales</div><div class="group" style="padding:0 10px">${chs.map(ch =>
+      `<div class="ch-toggle" data-ch="${ch.i}">${logo(ch)}<span class="lbl">${esc(ch.n)}</span>${starBtn(ch)}</div>`).join('')}</div>`;
+    html += groups.length ? byDay(groups) : empty('Sin resultados', `No hay nada parecido a «${raw}» en los próximos días.`);
+    main.innerHTML = html;
   }
 
   // ---------- Pantalla de ajustes ----------
@@ -401,7 +528,7 @@
 
       <div class="section-h">Favoritos</div>
       <div class="group">
-        <div class="row"><span class="lbl">${favs.ch.size} canales · ${favs.kw.length} seguimientos</span></div>
+        <div class="row"><span class="lbl">${favs.ch.size} canales · ${favs.items.length} seguimientos</span></div>
         <button class="row" data-act="export"><span class="lbl">Copiar copia de seguridad</span><span class="chev">›</span></button>
         <button class="row" data-act="import"><span class="lbl">Restaurar copia</span><span class="chev">›</span></button>
         <button class="row" data-act="clearFavs"><span class="lbl" style="color:var(--live)">Borrar todos los favoritos</span></button>
@@ -440,7 +567,7 @@
 
   async function doAction(act) {
     if (act === 'export') {
-      const data = JSON.stringify({ app: 'guiatv', favs: { ch: [...favs.ch], kw: favs.kw }, settings });
+      const data = JSON.stringify({ app: 'guiatv', favs: { ch: [...favs.ch], items: favs.items }, settings });
       try { await navigator.clipboard.writeText(data); toast('Copia guardada en el portapapeles'); }
       catch { prompt('Copia este texto y guárdalo:', data); }
     } else if (act === 'import') {
@@ -448,13 +575,13 @@
       if (!txt) return;
       try {
         const o = JSON.parse(txt);
-        if (o.favs) { favs.ch = new Set(o.favs.ch || []); favs.kw = o.favs.kw || []; saveFavs(); }
+        if (o.favs) { favs.ch = new Set(o.favs.ch || []); favs.items = cleanItems(o.favs.items || o.favs.kw); saveFavs(); }
         if (o.settings) { Object.assign(settings, DEFAULTS, o.settings); saveSettings(); applySettings(); }
         toast('Copia restaurada'); render();
       } catch { toast('Ese texto no es una copia válida'); }
     } else if (act === 'clearFavs') {
       if (!confirm('¿Borrar todos los canales favoritos y seguimientos?')) return;
-      favs.ch.clear(); favs.kw = []; saveFavs(); toast('Favoritos borrados'); render();
+      favs.ch.clear(); favs.items = []; saveFavs(); toast('Favoritos borrados'); render();
     } else if (act === 'reset') {
       if (!confirm('¿Volver a los ajustes por defecto? Tus favoritos no se borran.')) return;
       Object.keys(settings).forEach(k => delete settings[k]);
@@ -462,6 +589,8 @@
     } else if (act === 'refresh') {
       try { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.endsWith('-data')).map(k => caches.delete(k))); } catch {}
       location.reload();
+    } else if (act === 'pickChannels') {
+      openChannelPicker();
     } else if (act === 'showAll' || act === 'hideAll') {
       settings.hidden = act === 'showAll' ? [] : state.index.channels.map(c => c.id);
       saveSettings();
@@ -479,6 +608,7 @@
     $('#sheetWrap').hidden = true;
     document.body.style.overflow = '';
     if (state.tab === 'ajustes') renderSettings();
+    else if (state.tab === 'favs' && !state.q) renderFavs();
   }
 
   async function openChannel(idx) {
@@ -514,13 +644,20 @@
         if ((d[other.i] || []).some(x => x[0] === s && norm(view(x).title) === norm(v.title))) { also.push(other); break; }
       }
     }
-    const follow = [...new Set([...v.teams, v.comp, !v.teams.length && !v.comp ? v.title : ''].filter(Boolean))];
+    const indiv = INDIVIDUAL.test(v.genre + ' ' + v.sub);
+    const follow = [];
+    v.teams.forEach(x => follow.push([x, indiv ? 'jugador' : 'equipo']));
+    if (v.comp) follow.push([v.comp, 'competicion']);
+    if (!v.teams.length && !v.comp) follow.push([v.title, 'programa']);
     const n = nowS();
     const on = v.start <= n && n < v.stop;
     const html = `<div class="sh-head">${logo(ch)}<div class="body"><div class="ch-row"><span class="ch-name">${esc([ch, ...also].map(x => x.n).join(' · '))}</span>${daznTag(ch)}</div><h2>${on && v.live ? '<span class="tag live">EN DIRECTO</span> ' : ''}${esc(v.title)}</h2></div></div>
       <div class="detail-meta">${esc(longDay(day))} · ${hm(v.start)}–${hm(v.stop)}${v.sub ? '<br>' + esc(v.sub) : ''}${v.genre || v.meta ? '<br>' + esc([v.genre, v.meta].filter(Boolean).join(' · ')) : ''}</div>
       ${v.syn ? `<p class="detail-syn">${esc(v.syn)}</p>` : ''}
-      <div class="follow"><h3>Seguir</h3><div class="chips">${follow.map(f => `<button class="chip ${favs.kw.some(k => norm(k) === norm(f)) ? 'on accent' : ''}" data-follow="${esc(f)}">${favs.kw.some(k => norm(k) === norm(f)) ? '✓ ' : '＋ '}${esc(f)}</button>`).join('')}</div></div>
+      <div class="follow"><h3>Seguir</h3><div class="chips">${follow.map(([f, t]) => { const on = findFav(f) >= 0;
+        return `<button class="chip ${on ? 'on accent' : ''}" data-follow="${esc(f)}" data-ftype="${t}">${on ? '✓' : FTYPES[t].ic} ${esc(f)}</button>`; }).join('')}
+        ${[ch, ...also].map(c => `<button class="chip ${favs.ch.has(c.id) ? 'on accent' : ''}" data-chfav="${esc(c.id)}">${favs.ch.has(c.id) ? '✓' : '⭐'} ${esc(c.n)}</button>`).join('')}
+        <button class="chip" data-followother="1">＋ Otro…</button></div></div>
       <div class="actions">
         ${v.stop > n ? `<button class="btn" data-ics='${esc(JSON.stringify({ c, s }))}'>Añadir al calendario</button>` : ''}
         <button class="btn ghost" data-ch="${c}">Ver canal</button>
@@ -601,7 +738,38 @@
     }
     const aEl = e.target.closest('[data-act],[data-open]');
     if (aEl) { aEl.dataset.open === 'channels' ? openChannelManager() : doAction(aEl.dataset.act); return; }
-    const el = e.target.closest('[data-star],[data-follow],[data-delkw],[data-ics],[data-ev],[data-ch],[data-day],[data-cat],[data-tab],[data-close]');
+    const fEl = e.target.closest('[data-ftype]:not([data-follow]),[data-ffilter],[data-followq],[data-chfav],[data-followother],[data-delfav],#qClear');
+    if (fEl) {
+      const d = fEl.dataset;
+      if (fEl.id === 'qClear') { clearSearch(); return; }
+      if (d.ftype) { favAddType = d.ftype; renderFavs().then(() => $('#kwIn')?.focus()); return; }
+      if (d.ffilter) { favFilter = d.ffilter; renderFavs(); return; }
+      if (d.delfav !== undefined) { const it = favs.items[+d.delfav]; favs.items.splice(+d.delfav, 1); saveFavs(); toast(`Ya no sigues «${it.v}»`); renderFavs(); return; }
+      if (d.followq) {
+        const raw = state.q.trim(), i = findFav(raw);
+        if (i >= 0 && favs.items[i].t === d.followq) toggleFav(raw);
+        else { if (i >= 0) favs.items.splice(i, 1); favs.items.push({ t: d.followq, v: raw }); saveFavs(); toast(`${FTYPES[d.followq].ic} Siguiendo «${raw}»`); }
+        const j = findFav(raw);
+        document.querySelectorAll('[data-followq]').forEach(b => { const on = j >= 0 && favs.items[j].t === b.dataset.followq; b.classList.toggle('on', on); b.classList.toggle('accent', on); });
+        return;
+      }
+      if (d.chfav) {
+        const id = d.chfav; favs.ch.has(id) ? favs.ch.delete(id) : favs.ch.add(id); saveFavs();
+        const on = favs.ch.has(id), c = state.index.channels.find(x => x.id === id);
+        fEl.classList.toggle('on', on); fEl.classList.toggle('accent', on); fEl.textContent = (on ? '✓ ' : '⭐ ') + c.n;
+        toast(on ? 'Canal añadido a favoritos' : 'Canal quitado de favoritos');
+        return;
+      }
+      if (d.followother) {
+        const v = prompt('¿Qué quieres seguir? (equipo, jugador, competición o programa)');
+        if (!v || !v.trim()) return;
+        const tipo = prompt('Tipo: escribe 1 = Equipo, 2 = Jugador, 3 = Competición, 4 = Programa', '1');
+        const t = ['equipo', 'jugador', 'competicion', 'programa'][(+tipo || 1) - 1] || 'equipo';
+        if (findFav(v.trim()) < 0) toggleFav(v.trim(), t);
+        return;
+      }
+    }
+    const el = e.target.closest('[data-star],[data-follow],[data-ics],[data-ev],[data-ch],[data-day],[data-cat],[data-tab],[data-close]');
     if (!el) return;
     const d = el.dataset;
     if (d.star !== undefined) {
@@ -615,22 +783,19 @@
       return;
     }
     if (d.follow !== undefined) {
-      const f = d.follow, i = favs.kw.findIndex(k => norm(k) === norm(f));
-      if (i >= 0) { favs.kw.splice(i, 1); toast(`Ya no sigues «${f}»`); } else { favs.kw.push(f); toast(`Siguiendo «${f}»`); }
-      saveFavs();
-      const on = i < 0;
+      const f = d.follow, t = d.ftype || 'programa';
+      const on = toggleFav(f, t);
       el.classList.toggle('on', on); el.classList.toggle('accent', on);
-      el.textContent = (on ? '✓ ' : '＋ ') + f;
+      el.textContent = (on ? '✓ ' : FTYPES[t].ic + ' ') + f;
       return;
     }
-    if (d.delkw !== undefined) { favs.kw.splice(+d.delkw, 1); saveFavs(); renderFavs(); return; }
     if (d.ics) { const o = JSON.parse(d.ics); makeIcs(o.c, o.s); return; }
     if (d.ev) { const o = JSON.parse(d.ev); openEvent(o.c, o.s); return; }
     if (d.ch !== undefined) { openChannel(+d.ch); return; }
     if (d.day) { state.day = d.day; render(); scrollTo({ top: 0 }); return; }
     if (d.cat) { state.cat = d.cat; render(); scrollTo({ top: 0 }); return; }
     if (d.tab) {
-      if (state.q) { state.q = ''; $('#q').value = ''; }
+      if (state.q || $('#q').value) { state.q = ''; $('#q').value = ''; syncClear(); }
       state.tab = d.tab; render(); scrollTo({ top: 0 }); return;
     }
     if (d.close !== undefined) closeSheet();
@@ -658,14 +823,24 @@
 
   $('#hourSel').addEventListener('change', e => { state.hour = e.target.value; render(); });
   let qT;
-  $('#q').addEventListener('input', e => {
+  const qIn = $('#q');
+  function syncClear() { $('#qClear').hidden = !qIn.value; }
+  function clearSearch() {
+    qIn.value = ''; syncClear(); clearTimeout(qT);
+    if (state.q) { state.q = ''; render(); }
+    qIn.focus();
+  }
+  qIn.addEventListener('input', () => {
+    syncClear();
     clearTimeout(qT);
     qT = setTimeout(() => {
-      const v = e.target.value;
-      if (v.trim().length === 1) return;
+      const v = qIn.value;
+      const was = !!state.q;
       state.q = v.trim() ? v : '';
-      render();
-    }, 250);
+      if (!!state.q !== was) render(); // entra/sale del modo búsqueda
+      else if (state.q) renderSearch().catch(() => {});
+      else render();
+    }, 120);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
